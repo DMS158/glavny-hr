@@ -71,6 +71,7 @@ const CONTACT_METHODS = [
 const DESC_LIMIT = 2500;
 const STORE_DRAFT = "hr-vacancy-draft";
 const STARTAPP_LIMIT = 512;
+const START_PAYLOAD_LIMIT = 128;
 const BOT_USERNAME =
   (document.querySelector('meta[name="hr-bot"]') || {}).content || "se13866640_bot";
 const PIN_CHOICES = [
@@ -222,42 +223,61 @@ async function encodeStartapp(op, extra) {
   return token;
 }
 
-function botDeepLink(startapp) {
-  return "https://max.ru/" + BOT_USERNAME + "?startapp=" + startapp;
+function botChatLink(startPayload) {
+  const base = "https://max.ru/" + BOT_USERNAME;
+  if (!startPayload) return base;
+  return base + "?start=" + encodeURIComponent(startPayload);
+}
+
+function openBotChat(url) {
+  const wa = window.WebApp;
+  try {
+    if (wa && typeof wa.openMaxLink === "function") wa.openMaxLink(url);
+  } catch {
+    /* Max may ignore openMaxLink while WebView is open */
+  }
+  window.location.href = url;
+}
+
+async function shareTokenToBot(token) {
+  const wa = window.WebApp;
+  const payload = { text: token };
+  if (wa && typeof wa.shareMaxContent === "function") {
+    const res = await wa.shareMaxContent(payload);
+    return res && res.status === "cancelled" ? "cancelled" : "share";
+  }
+  if (wa && typeof wa.shareContent === "function") {
+    const res = await wa.shareContent(payload);
+    return res && res.status === "cancelled" ? "cancelled" : "share";
+  }
+  return null;
 }
 
 async function sendToBot(op, extra) {
   const wa = window.WebApp;
-  if (!wa) throw new Error("no Max bridge");
-  const json = JSON.stringify({ v: 1, op, ...extra });
-  if (typeof wa.sendData === "function") {
-    try {
-      wa.sendData(json);
-    } catch {
-      /* Max Bridge has no sendData — ignore */
-    }
-  }
+  if (!wa && !window.location) throw new Error("no Max bridge");
   const token = await encodeStartapp(op, extra);
-  if (token && typeof wa.openMaxLink === "function") {
-    wa.openMaxLink(botDeepLink(token));
-    setTimeout(() => {
+  if (!token) throw new Error("no start");
+  if (token.length <= START_PAYLOAD_LIMIT) {
+    openBotChat(botChatLink(token));
+    return "start";
+  }
+  try {
+    const how = await shareTokenToBot(token);
+    if (how === "cancelled") throw new Error("share cancelled");
+    if (how === "share") {
       try {
-        if (typeof wa.close === "function") wa.close();
+        if (wa && typeof wa.close === "function") wa.close();
       } catch {
-        /* stay in webview */
+        /* stay in webview until user closes */
       }
-    }, 350);
-    return "startapp";
+      return "share";
+    }
+  } catch (err) {
+    if (String((err && err.message) || err).includes("cancelled")) throw err;
   }
-  if (typeof wa.openMaxLink === "function") {
-    wa.openMaxLink("https://max.ru/:share?text=" + encodeURIComponent("HR1:" + json));
-    return "share";
-  }
-  if (typeof wa.postEvent === "function") {
-    wa.postEvent("WebAppSendData", { data: json });
-    throw new Error("no startapp");
-  }
-  throw new Error("no sendData");
+  openBotChat(botChatLink(token));
+  return "start";
 }
 
 function parseStartMeta(start) {
@@ -758,11 +778,6 @@ function renderAllChips() {
   renderContactMethod();
 }
 
-function tickClock() {
-  const now = new Date();
-  $("os-time").textContent = now.toTimeString().slice(0, 5);
-}
-
 function wrapSelection(before, after = before) {
   const el = $("description");
   const start = el.selectionStart;
@@ -834,24 +849,29 @@ async function submitVacancy() {
     const title = sheet.querySelector("h3");
     const p = sheet.querySelector("p");
     if (how === "share") {
-      if (title) title.textContent = "Отправьте сообщение боту";
+      if (title) title.textContent = "Выберите чат с ботом";
       if (p)
         p.textContent =
-          "Макс откроет «поделиться». Выберите чат с этим ботом и отправьте — тогда придёт счёт или модерация.";
+          "Откроется «Поделиться». Нажмите чат с этим ботом и отправьте. Только после этого придёт счёт или «на модерации». Пока не выбрали чат — бот ничего не получил.";
     } else if (paidPath) {
-      if (title) title.textContent = "Счёт в чате с ботом";
+      if (title) title.textContent = "Смотрите чат с ботом";
       if (p)
         p.textContent =
-          "Форма ушла боту. Оплату подтверждают в чате с ботом, не картой здесь. Закройте мини-приложение и посмотрите чат.";
+          "Открываем чат. Счёт на оплату придёт туда, не картой здесь. Если чат молчит — форма не дошла, нажмите отправку ещё раз.";
     } else {
-      if (title) title.textContent = "Вакансия на модерации";
+      if (title) title.textContent = "Смотрите чат с ботом";
       if (p)
         p.textContent =
-          "Форма ушла боту. Дальше уведомления — в этом чате: принял на проверку или счёт, если город платный.";
+          "Открываем чат. «Принял на модерацию» или счёт появятся только там. Если чат молчит — форма не дошла.";
     }
     sheet.hidden = false;
-  } catch {
-    showError("Нет моста Max. Откройте страницу из мини-приложения в Максе, не из браузера.", "pin-error");
+  } catch (err) {
+    const msg = String((err && err.message) || err);
+    if (msg.includes("cancelled")) {
+      showError("Не отправили: в «Поделиться» не выбран чат с ботом.", "pin-error");
+    } else {
+      showError("Нет моста Max. Откройте страницу из мини-приложения в Максе, не из браузера.", "pin-error");
+    }
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -883,16 +903,6 @@ function bootstrap() {
   const start = maxStartParam();
   if (/^HR1z_|^HR1_/.test(start) || start === "hrlist") {
     apiState.identified = true;
-    const sheet = $("success");
-    if (sheet && start !== "hrlist") {
-      const title = sheet.querySelector("h3");
-      const p = sheet.querySelector("p");
-      if (title) title.textContent = "Передано боту";
-      if (p)
-        p.textContent =
-          "Смотрите чат с ботом: счёт на оплату или «принял на модерацию». Если чат пустой — закройте мини-приложение и откройте диалог с ботом.";
-      sheet.hidden = false;
-    }
   }
   let userId = null;
   try {
@@ -923,8 +933,6 @@ function init() {
   renderRules();
   renderPreview();
   refreshMine();
-  tickClock();
-  setInterval(tickClock, 30000);
 
   ["title", "company", "schedule", "experience", "salary", "description", "contact-link"].forEach((id) => {
     $(id).addEventListener("input", () => {
