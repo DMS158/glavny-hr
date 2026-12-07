@@ -938,6 +938,11 @@ a.cta {
   font-weight: 700;
 }
 
+.mine-card .mine-hint {
+  margin-top: 8px;
+  color: var(--muted);
+}
+
 .tabbar {
   position: relative;
   display: grid;
