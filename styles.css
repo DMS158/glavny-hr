@@ -900,6 +900,36 @@ textarea::placeholder {
   display: block;
 }
 
+.mode-banner {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(139, 124, 255, 0.14);
+  color: #efe8ff;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.mine-legend {
+  padding: 14px 16px 6px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.mine-legend ul {
+  margin: 8px 0 12px;
+  padding-left: 18px;
+}
+
+.mine-legend li {
+  margin: 6px 0;
+}
+
+.mine-ask {
+  margin: 8px 0 14px;
+}
+
 .mine-empty,
 .mine-card {
   padding: 18px;

@@ -70,6 +70,9 @@ const CONTACT_METHODS = [
 
 const DESC_LIMIT = 2500;
 const STORE_DRAFT = "hr-vacancy-draft";
+const STARTAPP_LIMIT = 512;
+const BOT_USERNAME =
+  (document.querySelector('meta[name="hr-bot"]') || {}).content || "se13866640_bot";
 const PIN_CHOICES = [
   { id: "pin", label: "С закреплённым сообщением" },
   { id: "nopin", label: "Без закреплённого сообщения" },
@@ -81,6 +84,7 @@ const apiState = {
   fixVacancyId: null,
   mode: "free",
   leftover: 0,
+  modes: {},
   ctaNoPin: "Отправить на модерацию",
   ctaPin: "Оплатить закреп в боте",
   pinChoice: "nopin",
@@ -153,36 +157,162 @@ function maxStartParam() {
   return "";
 }
 
-function maxSendData(raw) {
+function bytesToB64Url(bytes) {
+  let bin = "";
+  bytes.forEach((b) => {
+    bin += String.fromCharCode(b);
+  });
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+async function gzipUtf8(str) {
+  if (typeof CompressionStream === "undefined") return null;
+  const stream = new Blob([str]).stream().pipeThrough(new CompressionStream("gzip"));
+  const buf = await new Response(stream).arrayBuffer();
+  return new Uint8Array(buf);
+}
+
+function compactPayload(op, extra) {
+  const channel = extra.channel || extra.city || "surgut";
+  const chipMap = { penza: "p", kamyshin: "k", surgut: "s", tyumen: "t", remote: "r", saratov: "r", udalenka: "r" };
+  const catIdx = CATEGORIES.indexOf(extra.category);
+  const sched = scheduleLine(extra);
+  return {
+    o: op === "list" || op === "request_list" ? "l" : "s",
+    c: chipMap[channel] || "s",
+    k: catIdx >= 0 ? catIdx : extra.category || "",
+    t: extra.title || "",
+    n: extra.company || "",
+    g: sched,
+    e: extra.experience || "",
+    a: moneyDigits(extra.salary),
+    m: { from: "f", to: "t", exact: "x" }[extra.salaryMode] || "f",
+    p: { month: "m", hour: "h", shift: "s" }[extra.salaryPeriod] || "m",
+    h: extra.phone || "",
+    u: extra.contactLink || "",
+    d: extra.description || "",
+    v: extra.with_pin ? 1 : 0,
+    ...(extra.vacancy_id ? { f: extra.vacancy_id } : {}),
+  };
+}
+
+async function encodeStartapp(op, extra) {
+  if (op === "list" || op === "request_list") return "hrlist";
+  const compact = compactPayload(op, extra);
+  const tryToken = async (obj) => {
+    const json = JSON.stringify(obj);
+    const gz = await gzipUtf8(json);
+    if (!gz) return null;
+    const token = "HR1z_" + bytesToB64Url(gz);
+    if (token.length <= STARTAPP_LIMIT && /^[A-Za-z0-9_-]+$/.test(token)) return token;
+    return null;
+  };
+  let token = await tryToken(compact);
+  if (token) return token;
+  token = await tryToken({ ...compact, d: "" });
+  if (token) return token;
+  token = await tryToken({
+    ...compact,
+    d: "",
+    t: String(compact.t || "").slice(0, 40),
+    n: String(compact.n || "").slice(0, 40),
+    g: String(compact.g || "").slice(0, 40),
+    e: String(compact.e || "").slice(0, 24),
+  });
+  return token;
+}
+
+function botDeepLink(startapp) {
+  return "https://max.ru/" + BOT_USERNAME + "?startapp=" + startapp;
+}
+
+async function sendToBot(op, extra) {
   const wa = window.WebApp;
   if (!wa) throw new Error("no Max bridge");
+  const json = JSON.stringify({ v: 1, op, ...extra });
   if (typeof wa.sendData === "function") {
-    wa.sendData(raw);
-    return "sendData";
+    try {
+      wa.sendData(json);
+    } catch {
+      /* Max Bridge has no sendData — ignore */
+    }
+  }
+  const token = await encodeStartapp(op, extra);
+  if (token && typeof wa.openMaxLink === "function") {
+    wa.openMaxLink(botDeepLink(token));
+    setTimeout(() => {
+      try {
+        if (typeof wa.close === "function") wa.close();
+      } catch {
+        /* stay in webview */
+      }
+    }, 350);
+    return "startapp";
+  }
+  if (typeof wa.openMaxLink === "function") {
+    wa.openMaxLink("https://max.ru/:share?text=" + encodeURIComponent("HR1:" + json));
+    return "share";
   }
   if (typeof wa.postEvent === "function") {
-    wa.postEvent("WebAppSendData", { data: raw });
-    wa.postEvent("web_app_data_send", { data: raw });
-    return "postEvent";
+    wa.postEvent("WebAppSendData", { data: json });
+    throw new Error("no startapp");
   }
   throw new Error("no sendData");
 }
 
-function buildBridgePayload(op, extra) {
-  const body = { v: 1, op, ...extra };
-  const initData = maxInitData();
-  if (initData) body.initData = initData;
-  let raw = JSON.stringify(body);
-  if (raw.length > 3900 && body.initData && body.initData.length > 200) {
-    delete body.initData;
-    raw = JSON.stringify(body);
+function parseStartMeta(start) {
+  const s = String(start || "");
+  const meta = { city: "", leftover: 0, modes: {}, current: "" };
+  const cityM = s.match(/emp_([a-z]+)/i);
+  if (cityM) meta.city = cityM[1] === "saratov" ? "remote" : cityM[1];
+  const cur = s.match(/emp_[a-z]+_([FPW])/i);
+  if (cur) meta.current = cur[1];
+  const left = s.match(/_L(\d+)/);
+  if (left) meta.leftover = parseInt(left[1], 10) || 0;
+  const chipToCh = { p: "penza", k: "kamyshin", s: "surgut", t: "tyumen", r: "remote" };
+  for (const mm of s.matchAll(/_([skptr])([FPW])/g)) {
+    meta.modes[chipToCh[mm[1]] || mm[1]] = mm[2];
   }
-  if (raw.length > 3900 && body.description) {
-    const overflow = raw.length - 3900;
-    body.description = String(body.description).slice(0, Math.max(0, body.description.length - overflow - 8));
-    raw = JSON.stringify(body);
+  if (meta.city && meta.current && !meta.modes[meta.city]) meta.modes[meta.city] = meta.current;
+  return meta;
+}
+
+function letterToMode(letter) {
+  if (letter === "W") return "paid";
+  if (letter === "P") return "pin_paid";
+  if (letter === "F") return "free";
+  return "";
+}
+
+function applyModeForChannel(channelId) {
+  const letter = apiState.modes[channelId] || apiState.modes[channelId === "remote" ? "saratov" : channelId];
+  const mode = letterToMode(letter) || apiState.mode || "free";
+  apiState.mode = mode;
+  const leftover = apiState.leftover;
+  if (mode === "paid") {
+    apiState.ctaNoPin = leftover > 0 ? "Отправить на модерацию" : "Оплатить публикацию в боте";
+    apiState.ctaPin = leftover > 0 ? "Оплатить закреп в боте" : "Оплатить в боте";
+  } else if (mode === "pin_paid") {
+    apiState.ctaNoPin = "Отправить на модерацию";
+    apiState.ctaPin = "Оплатить закреп в боте";
+  } else {
+    apiState.ctaNoPin = "Отправить на модерацию";
+    apiState.ctaPin = "Оплатить закреп в боте";
   }
-  return raw;
+  const banner = $("mode-banner");
+  if (banner) {
+    if (mode === "paid") {
+      banner.textContent =
+        leftover > 0
+          ? "Город платный, но у вас есть слот — без закрепа вакансия уйдёт на модерацию."
+          : "Город платный: после отправки бот пришлёт счёт на публикацию в этот чат.";
+    } else if (mode === "pin_paid") {
+      banner.textContent = "Публикация бесплатная. Закреп — по желанию, оплата только в чате с ботом.";
+    } else {
+      banner.textContent = "Публикация бесплатная. Без закрепа — сразу на модерацию, ответ придёт в чат с ботом.";
+    }
+    banner.hidden = false;
+  }
 }
 
 function chips(el, items, selected, onPick, { multi = false } = {}) {
@@ -453,16 +583,33 @@ function renderMine() {
   const items = apiState.mine;
   $("mine-dot").hidden = items.length === 0;
   $("mine-dot").textContent = String(items.length);
+  const legend = `<div class="mine-legend">
+      <p>Живые статусы бот пишет <strong>в чат</strong>, не на эту страницу.</p>
+      <ul>
+        <li><span class="st">ожидает оплату</span> — счёт и реквизиты в чате с ботом</li>
+        <li><span class="st">на модерации</span> — у администратора, ждите ответ в чате</li>
+        <li><span class="st">необходимо исправить</span> — откройте форму снова из бота</li>
+        <li><span class="st">опубликована</span> / <span class="st">отклонено</span></li>
+      </ul>
+      <button class="cta mine-ask" type="button" id="mine-ask">Запросить статусы в чате с ботом</button>
+    </div>`;
   if (!apiState.identified) {
-    box.innerHTML = `<div class="mine-empty">Откройте мини-приложение из Макса. Статусы бот пришлёт в чат — не из этого браузера.</div>`;
+    box.innerHTML =
+      legend +
+      `<div class="mine-empty">Откройте «Главный HR» из чата с ботом в Максе — не из обычного браузера. Тогда форма уйдёт боту.</div>`;
+    bindMineAsk();
     return;
   }
   if (apiState.mineError) {
-    box.innerHTML = `<div class="mine-empty">${escapeHtml(apiState.mineError)}</div>`;
+    box.innerHTML = legend + `<div class="mine-empty">${escapeHtml(apiState.mineError)}</div>`;
+    bindMineAsk();
     return;
   }
   if (!items.length) {
-    box.innerHTML = `<div class="mine-empty">Пока пусто здесь. Нажмите «Мои» — список статусов бот отправит в чат.</div>`;
+    box.innerHTML =
+      legend +
+      `<div class="mine-empty">В этой сессии ещё ничего не отправляли. После отправки карточка появится здесь, а статус — в чате с ботом.</div>`;
+    bindMineAsk();
     return;
   }
   box.innerHTML = items
@@ -474,6 +621,14 @@ function renderMine() {
       </article>`
     )
     .join("");
+  box.innerHTML = legend + box.innerHTML;
+  bindMineAsk();
+}
+
+function bindMineAsk() {
+  const btn = $("mine-ask");
+  if (!btn) return;
+  btn.addEventListener("click", () => refreshMine({ requestBot: true }));
 }
 
 function pinCtaLabel() {
@@ -489,10 +644,19 @@ function renderPinStep() {
   });
   const hint = $("pin-hint");
   if (hint) {
-    hint.textContent =
-      apiState.mode === "paid" && apiState.leftover <= 0
-        ? "Публикация платная. Счёт придёт в чат с ботом."
-        : "Без закрепа — сразу на модерацию. С закрепом оплата только в чате с ботом, не картой здесь.";
+    if (apiState.mode === "paid" && apiState.leftover <= 0) {
+      hint.textContent =
+        "Публикация в этом городе платная. После отправки бот пришлёт счёт в чат. Карту сюда не вводим.";
+    } else if (apiState.mode === "paid" && apiState.leftover > 0) {
+      hint.textContent =
+        "Есть оплаченный слот: без закрепа — сразу на модерацию. Закреп сверх слота — отдельный счёт в чате.";
+    } else if (apiState.mode === "pin_paid") {
+      hint.textContent =
+        "Без закрепа — сразу на модерацию. С закрепом бот пришлёт счёт в этот чат, не картой здесь.";
+    } else {
+      hint.textContent =
+        "Без закрепа — сразу на модерацию. С закрепом, если он платный в городе, счёт придёт в чат с ботом.";
+    }
   }
   const btn = $("cta-pin-send");
   if (btn) btn.textContent = pinCtaLabel();
@@ -547,6 +711,8 @@ function renderContactMethod() {
 function renderAllChips() {
   chips($("channel-chips"), CHANNELS, state.channel, (c) => {
     state.channel = c.id;
+    applyModeForChannel(c.id);
+    renderPinStep();
     renderAllChips();
     renderChannelOpen();
     renderRules();
@@ -645,7 +811,7 @@ function rememberMineFromForm(d, status) {
   ].slice(0, 50);
 }
 
-function submitVacancy() {
+async function submitVacancy() {
   const d = readForm();
   showError("", "pin-error");
   const btn = $("cta-pin-send");
@@ -656,21 +822,32 @@ function submitVacancy() {
       with_pin: apiState.pinChoice === "pin",
     };
     if (apiState.fixVacancyId) extra.vacancy_id = apiState.fixVacancyId;
-    maxSendData(buildBridgePayload("submit", extra));
+    const how = await sendToBot("submit", extra);
     apiState.fixVacancyId = null;
     $("pin-step").hidden = true;
-    rememberMineFromForm(d, extra.with_pin ? "ожидает оплату" : "на модерации");
+    const paidPath =
+      extra.with_pin || apiState.mode === "paid" && apiState.leftover <= 0;
+    rememberMineFromForm(d, paidPath ? "ожидает оплату" : "на модерации");
     renderPreview();
     $("result-post").innerHTML = $("channel-post").innerHTML;
     const sheet = $("success");
     const title = sheet.querySelector("h3");
     const p = sheet.querySelector("p");
-    if (apiState.pinChoice === "pin") {
+    if (how === "share") {
+      if (title) title.textContent = "Отправьте сообщение боту";
+      if (p)
+        p.textContent =
+          "Макс откроет «поделиться». Выберите чат с этим ботом и отправьте — тогда придёт счёт или модерация.";
+    } else if (paidPath) {
       if (title) title.textContent = "Счёт в чате с ботом";
-      if (p) p.textContent = "Форма ушла в Макс. Оплату подтверждают в чате с ботом, не картой здесь.";
+      if (p)
+        p.textContent =
+          "Форма ушла боту. Оплату подтверждают в чате с ботом, не картой здесь. Закройте мини-приложение и посмотрите чат.";
     } else {
-      if (title) title.textContent = "Вакансия отправлена";
-      if (p) p.textContent = "Форма ушла в Макс. Дальше бот напишет в этот чат: модерация или счёт.";
+      if (title) title.textContent = "Вакансия на модерации";
+      if (p)
+        p.textContent =
+          "Форма ушла боту. Дальше уведомления — в этом чате: принял на проверку или счёт, если город платный.";
     }
     sheet.hidden = false;
   } catch {
@@ -687,12 +864,16 @@ function refreshMine({ requestBot = false } = {}) {
     return;
   }
   if (requestBot) {
-    try {
-      maxSendData(buildBridgePayload("request_list", {}));
-      apiState.mineError = "Список статусов бот отправит в чат с ботом. Здесь — только только что отправленные.";
-    } catch {
-      apiState.mineError = "Не удалось запросить статусы. Откройте мини-приложение из Макса.";
-    }
+    sendToBot("request_list", {})
+      .then(() => {
+        apiState.mineError = "Список статусов бот отправит в чат с ботом. Здесь — только что отправленные в этой сессии.";
+        renderMine();
+      })
+      .catch(() => {
+        apiState.mineError = "Не удалось запросить статусы. Откройте мини-приложение из Макса.";
+        renderMine();
+      });
+    return;
   }
   renderMine();
 }
@@ -710,10 +891,14 @@ function bootstrap() {
   }
   apiState.identified = Boolean(initData) || Boolean(userId);
   apiState.userId = userId;
-  const startCity = start.replace(/^emp_/, "");
-  if (startCity) {
-    state.channel = startCity === "saratov" ? "remote" : startCity;
+  const meta = parseStartMeta(start);
+  if (meta.city) {
+    state.channel = meta.city === "saratov" ? "remote" : meta.city;
   }
+  apiState.leftover = meta.leftover;
+  apiState.modes = meta.modes || {};
+  if (meta.current) apiState.mode = letterToMode(meta.current) || apiState.mode;
+  applyModeForChannel(state.channel);
 }
 
 function init() {

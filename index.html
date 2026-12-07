@@ -11,8 +11,9 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
+    <meta name="hr-bot" content="se13866640_bot" />
     <title>Главный HR</title>
-    <link rel="stylesheet" href="styles.css?v=15" />
+    <link rel="stylesheet" href="styles.css?v=16" />
   </head>
   <body>
     <div class="shell">
@@ -106,6 +107,7 @@
                   <span class="title-accent">вакансий</span>
                 </h2>
                 <p class="app-card-sub">без вахты и курьеров</p>
+                <p class="mode-banner" id="mode-banner" hidden></p>
               </div>
 
               <nav class="seg" role="tablist" aria-label="Режим формы">
@@ -224,7 +226,7 @@
 
             <section class="screen" id="screen-mine" data-screen="mine">
               <h2 class="page-title">Мои <em>вакансии</em></h2>
-              <p class="lead">Статусы бот пришлёт в чат: ожидает оплату, на модерации, необходимо исправить, опубликована, отклонено.</p>
+              <p class="lead">Здесь — что отправили в этой сессии. Живой статус (оплата, модерация, публикация) бот пишет в чат.</p>
               <div id="mine-list"></div>
             </section>
           </main>
@@ -247,7 +249,7 @@
     <div class="sheet" id="pin-step" hidden>
       <div class="sheet-card">
         <h3>Как опубликовать</h3>
-        <p>Оплата — только в чате с ботом, карту сюда вводить не нужно.</p>
+        <p>Оплата и модерация — только в чате с ботом. Карту сюда вводить не нужно.</p>
         <div class="chips wrap" id="pin-choice-chips"></div>
         <p class="micro" id="pin-hint"></p>
         <p class="form-error" id="pin-error" hidden></p>
@@ -260,13 +262,13 @@
       <div class="sheet-card">
         <div class="ok-mark">✓</div>
         <h3>Вакансия отправлена</h3>
-        <p>Объявление на модерации. Статус можно посмотреть во вкладке «Мои».</p>
+        <p>Дальше смотрите чат с ботом: счёт на оплату или «принял на модерацию».</p>
         <article class="channel-post result-post" id="result-post"></article>
         <button class="cta" type="button" id="success-ok">Смотреть в Мои</button>
       </div>
     </div>
 
     <script src="https://st.max.ru/js/max-web-app.js"></script>
-    <script src="app.js?v=15"></script>
+    <script src="app.js?v=16"></script>
   </body>
 </html>
