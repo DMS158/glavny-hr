@@ -75,10 +75,9 @@ const BOT_USERNAME =
   (document.querySelector('meta[name="hr-bot"]') || {}).content || "se13866640_bot";
 const SUBSCRIBE_MSG = "Чтобы продолжить, подпишитесь на канал и повторите попытку";
 const PIN_PAY_HINT = "Перейдите в бота, чтобы оплатить закреп";
-const PIN_CHOICES = [
-  { id: "pin", label: "С закреплённым сообщением" },
-  { id: "nopin", label: "Без закреплённого сообщения" },
-];
+const PIN_HINT_PAID = "Цена закрепа указана в боте — придёт сообщением.";
+const PIN_HINT_FREE = "Закреп в этом городе тоже бесплатный.";
+const PIN_HINT_POST = "Публикация платная. Цена придёт сообщением в боте.";
 
 const apiState = {
   identified: false,
@@ -787,17 +786,57 @@ function pinCtaLabel() {
   return apiState.pinChoice === "pin" ? apiState.ctaPin : apiState.ctaNoPin;
 }
 
-function renderPinStep() {
+function pinPostIsPaid() {
+  return apiState.mode === "paid" && !(Number(apiState.leftover || 0) > 0);
+}
+
+function pinAddonIsPaid() {
+  return apiState.mode === "pin_paid" || apiState.mode === "paid";
+}
+
+function bindPinChoices() {
   const chipsEl = $("pin-choice-chips");
-  if (!chipsEl) return;
-  chips(chipsEl, PIN_CHOICES, apiState.pinChoice, (c) => {
-    apiState.pinChoice = c.id;
+  if (!chipsEl || chipsEl.dataset.chipBound === "1") return;
+  chipsEl.dataset.chipBound = "1";
+  const pick = (ev) => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest(".chip") : null;
+    if (!btn || !chipsEl.contains(btn)) return;
+    const id = String(btn.getAttribute("data-id") || "");
+    if (id !== "pin" && id !== "nopin") return;
+    apiState.pinChoice = id;
     renderPinStep();
+  };
+  chipsEl.addEventListener("pointerdown", (ev) => {
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    pick(ev);
   });
+}
+
+function renderPinStep() {
+  bindPinChoices();
+  const chipsEl = $("pin-choice-chips");
+  if (chipsEl) {
+    chipsEl.querySelectorAll(".chip").forEach((btn) => {
+      const id = String(btn.getAttribute("data-id") || "");
+      const on = id === apiState.pinChoice;
+      btn.classList.toggle("is-on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      const badge = btn.querySelector(".chip-badge");
+      const paid = id === "pin" ? pinAddonIsPaid() : pinPostIsPaid();
+      if (badge) {
+        badge.textContent = paid ? "платно" : "бесплатно";
+        badge.classList.toggle("chip-badge-pay", paid);
+        badge.classList.toggle("chip-badge-free", !paid);
+      }
+      btn.classList.toggle("pin-opt-pay", id === "pin" && paid);
+    });
+  }
   const hint = $("pin-hint");
   if (hint) {
-    hint.textContent = "";
-    hint.hidden = true;
+    if (pinPostIsPaid()) hint.textContent = PIN_HINT_POST;
+    else if (pinAddonIsPaid()) hint.textContent = PIN_HINT_PAID;
+    else hint.textContent = PIN_HINT_FREE;
+    hint.hidden = false;
   }
   const btn = $("cta-pin-send");
   if (btn) btn.textContent = pinCtaLabel();
