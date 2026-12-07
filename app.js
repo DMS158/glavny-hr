@@ -412,21 +412,6 @@ function applyModeForChannel(channelId) {
     apiState.ctaNoPin = "Отправить на модерацию";
     apiState.ctaPin = "Оплатить закреп в боте";
   }
-  const banner = $("mode-banner");
-  if (banner) {
-    const pin = Number(apiState.pinPrice) || 0;
-    const post = Number(apiState.pricePost) || 0;
-    if (pinPostIsPaid()) {
-      banner.textContent = `Платный режим. Публикация ${formatRub(post)}. Закреп ${formatRub(pin)}.`;
-      banner.hidden = false;
-    } else if (pin > 0) {
-      banner.textContent = `Бесплатный режим. Закреп ${formatRub(pin)}.`;
-      banner.hidden = false;
-    } else {
-      banner.textContent = "";
-      banner.hidden = true;
-    }
-  }
 }
 
 function chipId(item) {
