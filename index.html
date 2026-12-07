@@ -11,7 +11,7 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta name="hr-bot" content="se13866640_bot" />
     <title>Главный HR</title>
-    <link rel="stylesheet" href="styles.css?v=18" />
+    <link rel="stylesheet" href="styles.css?v=20" />
   </head>
   <body>
     <div class="shell">
@@ -215,7 +215,7 @@
 
             <section class="screen" id="screen-mine" data-screen="mine">
               <h2 class="page-title">Мои <em>вакансии</em></h2>
-              <p class="lead">Здесь — что отправили в этой сессии. Живой статус (оплата, модерация, публикация) бот пишет в чат.</p>
+              <p class="lead">Список с сервера бота. Счёт и решение модератора приходят в чат с ботом.</p>
               <div id="mine-list"></div>
             </section>
           </main>
@@ -250,14 +250,24 @@
     <div class="sheet" id="success" hidden>
       <div class="sheet-card">
         <div class="ok-mark">✓</div>
-        <h3>Открываем чат с ботом</h3>
-        <p>Счёт или «на модерации» приходят только в чат с ботом. Эта страница сама ничего не отправляет.</p>
+        <h3>Отправлено на модерацию</h3>
+        <p>Вакансия ушла боту. Дальше — чат с ботом: модерация или счёт на оплату.</p>
         <article class="channel-post result-post" id="result-post"></article>
         <button class="cta" type="button" id="success-ok">Смотреть в Мои</button>
       </div>
     </div>
 
+    <div class="sheet" id="subscribe-step" hidden>
+      <div class="sheet-card">
+        <h3>Подпишитесь на канал</h3>
+        <p id="subscribe-msg">Чтобы продолжить, подпишитесь на канал и повторите попытку</p>
+        <a class="cta" id="subscribe-open" href="#" target="_blank" rel="noopener">Открыть канал</a>
+        <button class="cta" type="button" id="subscribe-retry">Я подписался — отправить снова</button>
+        <button class="cta cta-ghost" type="button" id="subscribe-back">Назад к форме</button>
+      </div>
+    </div>
+
     <script src="https://st.max.ru/js/max-web-app.js"></script>
-    <script src="app.js?v=18"></script>
+    <script src="app.js?v=20"></script>
   </body>
 </html>

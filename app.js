@@ -70,10 +70,9 @@ const CONTACT_METHODS = [
 
 const DESC_LIMIT = 2500;
 const STORE_DRAFT = "hr-vacancy-draft";
-const STARTAPP_LIMIT = 512;
-const START_PAYLOAD_LIMIT = 128;
 const BOT_USERNAME =
   (document.querySelector('meta[name="hr-bot"]') || {}).content || "se13866640_bot";
+const SUBSCRIBE_MSG = "Чтобы продолжить, подпишитесь на канал и повторите попытку";
 const PIN_CHOICES = [
   { id: "pin", label: "С закреплённым сообщением" },
   { id: "nopin", label: "Без закреплённого сообщения" },
@@ -91,6 +90,8 @@ const apiState = {
   pinChoice: "nopin",
   mine: [],
   mineError: "",
+  apiBase: "",
+  apiReady: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -158,126 +159,67 @@ function maxStartParam() {
   return "";
 }
 
-function bytesToB64Url(bytes) {
-  let bin = "";
-  bytes.forEach((b) => {
-    bin += String.fromCharCode(b);
-  });
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
-async function gzipUtf8(str) {
-  if (typeof CompressionStream === "undefined") return null;
-  const stream = new Blob([str]).stream().pipeThrough(new CompressionStream("gzip"));
-  const buf = await new Response(stream).arrayBuffer();
-  return new Uint8Array(buf);
-}
-
-function compactPayload(op, extra) {
-  const channel = extra.channel || extra.city || "surgut";
-  const chipMap = { penza: "p", kamyshin: "k", surgut: "s", tyumen: "t", remote: "r", saratov: "r", udalenka: "r" };
-  const catIdx = CATEGORIES.indexOf(extra.category);
-  const sched = scheduleLine(extra);
-  return {
-    o: op === "list" || op === "request_list" ? "l" : "s",
-    c: chipMap[channel] || "s",
-    k: catIdx >= 0 ? catIdx : extra.category || "",
-    t: extra.title || "",
-    n: extra.company || "",
-    g: sched,
-    e: extra.experience || "",
-    a: moneyDigits(extra.salary),
-    m: { from: "f", to: "t", exact: "x" }[extra.salaryMode] || "f",
-    p: { month: "m", hour: "h", shift: "s" }[extra.salaryPeriod] || "m",
-    h: extra.phone || "",
-    u: extra.contactLink || "",
-    d: extra.description || "",
-    v: extra.with_pin ? 1 : 0,
-    ...(extra.vacancy_id ? { f: extra.vacancy_id } : {}),
-  };
-}
-
-async function encodeStartapp(op, extra) {
-  if (op === "list" || op === "request_list") return "hrlist";
-  const compact = compactPayload(op, extra);
-  const tryToken = async (obj) => {
-    const json = JSON.stringify(obj);
-    const gz = await gzipUtf8(json);
-    if (!gz) return null;
-    const token = "HR1z_" + bytesToB64Url(gz);
-    if (token.length <= STARTAPP_LIMIT && /^[A-Za-z0-9_-]+$/.test(token)) return token;
-    return null;
-  };
-  let token = await tryToken(compact);
-  if (token) return token;
-  token = await tryToken({ ...compact, d: "" });
-  if (token) return token;
-  token = await tryToken({
-    ...compact,
-    d: "",
-    t: String(compact.t || "").slice(0, 40),
-    n: String(compact.n || "").slice(0, 40),
-    g: String(compact.g || "").slice(0, 40),
-    e: String(compact.e || "").slice(0, 24),
-  });
-  return token;
-}
-
-function botChatLink(startPayload) {
-  const base = "https://max.ru/" + BOT_USERNAME;
-  if (!startPayload) return base;
-  return base + "?start=" + encodeURIComponent(startPayload);
-}
-
-function openBotChat(url) {
+function openMaxOrWeb(url) {
+  if (!url) return;
   const wa = window.WebApp;
   try {
     if (wa && typeof wa.openMaxLink === "function") wa.openMaxLink(url);
   } catch {
-    /* Max may ignore openMaxLink while WebView is open */
-  }
-  window.location.href = url;
-}
-
-async function shareTokenToBot(token) {
-  const wa = window.WebApp;
-  const payload = { text: token };
-  if (wa && typeof wa.shareMaxContent === "function") {
-    const res = await wa.shareMaxContent(payload);
-    return res && res.status === "cancelled" ? "cancelled" : "share";
-  }
-  if (wa && typeof wa.shareContent === "function") {
-    const res = await wa.shareContent(payload);
-    return res && res.status === "cancelled" ? "cancelled" : "share";
-  }
-  return null;
-}
-
-async function sendToBot(op, extra) {
-  const wa = window.WebApp;
-  if (!wa && !window.location) throw new Error("no Max bridge");
-  const token = await encodeStartapp(op, extra);
-  if (!token) throw new Error("no start");
-  if (token.length <= START_PAYLOAD_LIMIT) {
-    openBotChat(botChatLink(token));
-    return "start";
+    /* WebView may ignore openMaxLink */
   }
   try {
-    const how = await shareTokenToBot(token);
-    if (how === "cancelled") throw new Error("share cancelled");
-    if (how === "share") {
-      try {
-        if (wa && typeof wa.close === "function") wa.close();
-      } catch {
-        /* stay in webview until user closes */
-      }
-      return "share";
-    }
-  } catch (err) {
-    if (String((err && err.message) || err).includes("cancelled")) throw err;
+    window.open(url, "_blank", "noopener");
+  } catch {
+    window.location.href = url;
   }
-  openBotChat(botChatLink(token));
-  return "start";
+}
+
+async function discoverApi() {
+  try {
+    const r = await fetch("api.json", { cache: "no-store" });
+    if (r.ok) {
+      const j = await r.json();
+      const base = String((j && (j.api || j.url)) || "").replace(/\/$/, "");
+      if (/^https:\/\//i.test(base)) {
+        apiState.apiBase = base;
+        apiState.apiReady = true;
+        return base;
+      }
+    }
+  } catch {
+    /* Pages may not have api.json yet */
+  }
+  try {
+    const r = await fetch("/api/health", { cache: "no-store" });
+    if (r.ok) {
+      apiState.apiBase = "";
+      apiState.apiReady = true;
+      return "";
+    }
+  } catch {
+    /* local API only when HTML is served from the bot */
+  }
+  apiState.apiReady = false;
+  return "";
+}
+
+async function apiFetch(path, opts) {
+  const initData = maxInitData();
+  const headers = Object.assign(
+    { Accept: "application/json", "bypass-tunnel-reminder": "1" },
+    opts && opts.body ? { "Content-Type": "application/json" } : {},
+    (opts && opts.headers) || {}
+  );
+  if (initData) headers["X-Max-Init-Data"] = initData;
+  const url = (apiState.apiBase || "") + path;
+  const res = await fetch(url, Object.assign({}, opts, { headers, cache: "no-store" }));
+  let data = {};
+  try {
+    data = await res.json();
+  } catch {
+    data = {};
+  }
+  return { res, data };
 }
 
 function parseStartMeta(start) {
@@ -604,19 +546,19 @@ function renderMine() {
   $("mine-dot").hidden = items.length === 0;
   $("mine-dot").textContent = String(items.length);
   const legend = `<div class="mine-legend">
-      <p>Живые статусы бот пишет <strong>в чат</strong>, не на эту страницу.</p>
+      <p>Статусы с сервера бота. Счёт и решение модератора — <strong>в чат</strong>.</p>
       <ul>
         <li><span class="st">ожидает оплату</span> — счёт и реквизиты в чате с ботом</li>
         <li><span class="st">на модерации</span> — у администратора, ждите ответ в чате</li>
         <li><span class="st">необходимо исправить</span> — откройте форму снова из бота</li>
         <li><span class="st">опубликована</span> / <span class="st">отклонено</span></li>
       </ul>
-      <button class="cta mine-ask" type="button" id="mine-ask">Запросить статусы в чате с ботом</button>
+      <button class="cta mine-ask" type="button" id="mine-ask">Обновить статусы</button>
     </div>`;
   if (!apiState.identified) {
     box.innerHTML =
       legend +
-      `<div class="mine-empty">Откройте «Главный HR» из чата с ботом в Максе — не из обычного браузера. Тогда форма уйдёт боту.</div>`;
+      `<div class="mine-empty">Откройте «Главный HR» из чата с ботом в Максе — не из обычного браузера.</div>`;
     bindMineAsk();
     return;
   }
@@ -648,7 +590,24 @@ function renderMine() {
 function bindMineAsk() {
   const btn = $("mine-ask");
   if (!btn) return;
-  btn.addEventListener("click", () => refreshMine({ requestBot: true }));
+  btn.addEventListener("click", () => refreshMine());
+}
+
+function showSubscribe(data) {
+  const sheet = $("subscribe-step");
+  const msg = $("subscribe-msg");
+  const link = $("subscribe-open");
+  if (msg) msg.textContent = (data && data.message) || SUBSCRIBE_MSG;
+  const url = (data && (data.channel_url || data.channelUrl)) || channelById(state.channel).link || "";
+  if (link) {
+    link.href = url || "#";
+    link.onclick = (e) => {
+      e.preventDefault();
+      openMaxOrWeb(url);
+    };
+  }
+  $("pin-step").hidden = true;
+  if (sheet) sheet.hidden = false;
 }
 
 function pinCtaLabel() {
@@ -732,6 +691,7 @@ function renderAllChips() {
   chips($("channel-chips"), CHANNELS, state.channel, (c) => {
     state.channel = c.id;
     applyModeForChannel(c.id);
+    loadModeFromApi();
     renderPinStep();
     renderAllChips();
     renderChannelOpen();
@@ -826,84 +786,119 @@ function rememberMineFromForm(d, status) {
   ].slice(0, 50);
 }
 
+function showSuccessFromApi(d, data) {
+  const paidPath = data && data.status === "pending_payment";
+  const statusLabel = paidPath ? "ожидает оплату" : "на модерации";
+  rememberMineFromForm(d, (data && data.vacancy && data.vacancy.status) || statusLabel);
+  renderPreview();
+  $("result-post").innerHTML = $("channel-post").innerHTML;
+  const sheet = $("success");
+  const title = sheet.querySelector("h3");
+  const p = sheet.querySelector("p");
+  if (paidPath) {
+    if (title) title.textContent = "Оплатите в боте";
+    if (p) p.textContent = (data && data.message) || "Счёт ушёл в чат с ботом. Карту сюда не вводим.";
+  } else {
+    if (title) title.textContent = "Отправлено на модерацию";
+    if (p) p.textContent = (data && data.message) || "Вакансия на рассмотрении. Ответ придёт в чат с ботом.";
+  }
+  $("pin-step").hidden = true;
+  sheet.hidden = false;
+}
+
 async function submitVacancy() {
   const d = readForm();
   showError("", "pin-error");
   const btn = $("cta-pin-send");
   if (btn) btn.disabled = true;
   try {
+    if (!apiState.apiReady) {
+      await discoverApi();
+    }
+    if (!apiState.apiReady && !apiState.apiBase) {
+      showError("Сервер бота недоступен. Подождите минуту и нажмите отправку ещё раз.", "pin-error");
+      return;
+    }
     const extra = {
       ...d,
       with_pin: apiState.pinChoice === "pin",
     };
     if (apiState.fixVacancyId) extra.vacancy_id = apiState.fixVacancyId;
-    const how = await sendToBot("submit", extra);
+    const payload = {
+      initData: maxInitData(),
+      city: d.channel,
+      pin: apiState.pinChoice === "pin",
+      fields: extra,
+      with_pin: extra.with_pin,
+    };
+    if (apiState.fixVacancyId) payload.vacancy_id = apiState.fixVacancyId;
+    const { res, data } = await apiFetch("/api/submit", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    if (data && data.need_subscribe) {
+      showSubscribe(data);
+      return;
+    }
+    if (!res.ok || !data || !data.ok) {
+      showError(
+        (data && (data.message || data.error)) || "Не удалось отправить. Попробуйте ещё раз.",
+        "pin-error"
+      );
+      return;
+    }
     apiState.fixVacancyId = null;
-    $("pin-step").hidden = true;
-    const paidPath =
-      extra.with_pin || apiState.mode === "paid" && apiState.leftover <= 0;
-    rememberMineFromForm(d, paidPath ? "ожидает оплату" : "на модерации");
-    renderPreview();
-    $("result-post").innerHTML = $("channel-post").innerHTML;
-    const sheet = $("success");
-    const title = sheet.querySelector("h3");
-    const p = sheet.querySelector("p");
-    if (how === "share") {
-      if (title) title.textContent = "Выберите чат с ботом";
-      if (p)
-        p.textContent =
-          "Откроется «Поделиться». Нажмите чат с этим ботом и отправьте. Только после этого придёт счёт или «на модерации». Пока не выбрали чат — бот ничего не получил.";
-    } else if (paidPath) {
-      if (title) title.textContent = "Смотрите чат с ботом";
-      if (p)
-        p.textContent =
-          "Открываем чат. Счёт на оплату придёт туда, не картой здесь. Если чат молчит — форма не дошла, нажмите отправку ещё раз.";
-    } else {
-      if (title) title.textContent = "Смотрите чат с ботом";
-      if (p)
-        p.textContent =
-          "Открываем чат. «Принял на модерацию» или счёт появятся только там. Если чат молчит — форма не дошла.";
-    }
-    sheet.hidden = false;
+    showSuccessFromApi(d, data);
+    refreshMine();
   } catch (err) {
-    const msg = String((err && err.message) || err);
-    if (msg.includes("cancelled")) {
-      showError("Не отправили: в «Поделиться» не выбран чат с ботом.", "pin-error");
-    } else {
-      showError("Нет моста Max. Откройте страницу из мини-приложения в Максе, не из браузера.", "pin-error");
-    }
+    showError("Нет связи с ботом. Проверьте интернет и нажмите отправку ещё раз.", "pin-error");
   } finally {
     if (btn) btn.disabled = false;
   }
 }
 
-function refreshMine({ requestBot = false } = {}) {
+async function refreshMine() {
   if (!apiState.identified) {
     apiState.mineError = "";
     renderMine();
     return;
   }
-  if (requestBot) {
-    sendToBot("request_list", {})
-      .then(() => {
-        apiState.mineError = "Список статусов бот отправит в чат с ботом. Здесь — только что отправленные в этой сессии.";
-        renderMine();
-      })
-      .catch(() => {
-        apiState.mineError = "Не удалось запросить статусы. Откройте мини-приложение из Макса.";
-        renderMine();
-      });
+  if (!apiState.apiReady && !apiState.apiBase) {
+    renderMine();
     return;
   }
+  try {
+    const { data } = await apiFetch("/api/mine");
+    if (data && data.ok && Array.isArray(data.items)) {
+      apiState.mine = data.items;
+      apiState.mineError = "";
+    } else if (data && data.error) {
+      apiState.mineError = data.error;
+    }
+  } catch {
+    apiState.mineError = "Не удалось загрузить список. Нажмите «Обновить статусы».";
+  }
   renderMine();
+}
+
+async function loadModeFromApi() {
+  try {
+    const { data } = await apiFetch("/api/mode?city=" + encodeURIComponent(state.channel));
+    if (!data || !data.ok) return;
+    apiState.mode = data.mode || apiState.mode;
+    if (typeof data.leftover === "number") apiState.leftover = data.leftover;
+    if (data.cta_no_pin) apiState.ctaNoPin = data.cta_no_pin;
+    if (data.cta_pin) apiState.ctaPin = data.cta_pin;
+    applyModeForChannel(state.channel);
+    renderPinStep();
+  } catch {
+    /* keep start_param mode */
+  }
 }
 
 function bootstrap() {
   const initData = maxInitData();
   const start = maxStartParam();
-  if (/^HR1z_|^HR1_/.test(start) || start === "hrlist") {
-    apiState.identified = true;
-  }
   let userId = null;
   try {
     const wa = window.WebApp;
@@ -958,7 +953,7 @@ function init() {
   document.querySelectorAll(".tabbar-btn").forEach((b) => {
     b.addEventListener("click", () => {
       setNav(b.dataset.nav);
-      if (b.dataset.nav === "mine") refreshMine({ requestBot: true });
+      if (b.dataset.nav === "mine") refreshMine();
     });
   });
   $("cta-send").addEventListener("click", openPinStep);
@@ -970,11 +965,30 @@ function init() {
   $("success-ok").addEventListener("click", () => {
     $("success").hidden = true;
     setNav("mine");
-    refreshMine({ requestBot: true });
+    refreshMine();
   });
+  const subRetry = $("subscribe-retry");
+  if (subRetry) {
+    subRetry.addEventListener("click", () => {
+      $("subscribe-step").hidden = true;
+      $("pin-step").hidden = false;
+      submitVacancy();
+    });
+  }
+  const subBack = $("subscribe-back");
+  if (subBack) {
+    subBack.addEventListener("click", () => {
+      $("subscribe-step").hidden = true;
+    });
+  }
   document.querySelectorAll("[data-action='noop']").forEach((b) => {
     b.addEventListener("click", (e) => e.preventDefault());
   });
+
+  discoverApi()
+    .then(() => loadModeFromApi())
+    .then(() => refreshMine())
+    .catch(() => {});
 }
 
 init();
