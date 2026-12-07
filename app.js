@@ -96,6 +96,7 @@ const apiState = {
   mine: [],
   mineError: "",
   apiBase: "",
+  apiCandidates: [],
   apiReady: false,
   submitInFlight: false,
   pinPrice: 0,
@@ -277,6 +278,14 @@ function openMaxOrWeb(url) {
   }
 }
 
+function preferLocaUrls(urls) {
+  return urls.slice().sort(function (a, b) {
+    const al = /loca\.lt/i.test(a) ? 0 : 1;
+    const bl = /loca\.lt/i.test(b) ? 0 : 1;
+    return al - bl;
+  });
+}
+
 async function discoverApi() {
   const stamp = Date.now() + "-" + Math.random().toString(36).slice(2, 8);
   const sources = [
@@ -284,26 +293,31 @@ async function discoverApi() {
     "https://dms158.github.io/glavny-hr/api.json?v=" + stamp,
     "api.json?v=" + stamp,
   ];
+  const found = [];
   for (let i = 0; i < sources.length; i += 1) {
     try {
       const r = await fetch(sources[i], { cache: "no-store" });
-      if (r.ok) {
-        const j = await r.json();
-        const base = String((j && (j.api || j.url)) || "").replace(/\/$/, "");
-        if (/^https:\/\//i.test(base)) {
-          apiState.apiBase = base;
-          apiState.apiReady = true;
-          return base;
-        }
+      if (!r.ok) continue;
+      const j = await r.json();
+      const base = String((j && (j.api || j.url)) || "").replace(/\/$/, "");
+      if (/^https:\/\//i.test(base) && found.indexOf(base) === -1) {
+        found.push(base);
       }
     } catch {
       /* Pages CDN or raw.githubusercontent.com */
     }
   }
+  apiState.apiCandidates = preferLocaUrls(found);
+  if (apiState.apiCandidates.length) {
+    apiState.apiBase = apiState.apiCandidates[0];
+    apiState.apiReady = true;
+    return apiState.apiBase;
+  }
   try {
     const r = await fetch("/api/health", { cache: "no-store" });
     if (r.ok) {
       apiState.apiBase = "";
+      apiState.apiCandidates = [];
       apiState.apiReady = true;
       return "";
     }
@@ -314,29 +328,40 @@ async function discoverApi() {
   return "";
 }
 
+function apiUrlWithAuth(path, initData, isLoca) {
+  let url = (apiState.apiBase || "") + path;
+  const bits = [];
+  if (initData) bits.push("initData=" + encodeURIComponent(initData));
+  if (isLoca) bits.push("bypass-tunnel-reminder=1");
+  if (!bits.length) return url;
+  return url + (url.indexOf("?") >= 0 ? "&" : "?") + bits.join("&");
+}
+
 async function apiFetch(path, opts) {
   const initData = maxInitData();
-  const headers = Object.assign(
-    { Accept: "application/json", "bypass-tunnel-reminder": "1" },
-    opts && opts.body ? { "Content-Type": "application/json" } : {},
-    (opts && opts.headers) || {}
-  );
-  if (initData) headers["X-Max-Init-Data"] = initData;
-  const url = (apiState.apiBase || "") + path;
   const method = String((opts && opts.method) || "GET").toUpperCase();
   const isGet =
     method === "GET" ||
     path.indexOf("/api/mine") === 0 ||
     path.indexOf("/api/bootstrap") === 0 ||
     path.indexOf("/api/mode") === 0;
+  const isLoca = /loca\.lt/i.test(apiState.apiBase || "");
+  // No custom headers: loca.lt swallows CORS OPTIONS, so phone never hits /api/mine.
+  const headers = {};
+  if (!isGet) {
+    headers["Content-Type"] = "text/plain;charset=UTF-8";
+  }
+  Object.assign(headers, (opts && opts.headers) || {});
+  const url = apiUrlWithAuth(path, initData, isLoca);
   const timeoutMs = isGet ? 25000 : 8000;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const fetchOpts = Object.assign({}, opts, { headers, cache: "no-store", signal: ctrl.signal });
+  if (!isGet && fetchOpts.body && typeof fetchOpts.body !== "string") {
+    fetchOpts.body = JSON.stringify(fetchOpts.body);
+  }
   try {
-    const res = await fetch(
-      url,
-      Object.assign({}, opts, { headers, cache: "no-store", signal: ctrl.signal })
-    );
+    const res = await fetch(url, fetchOpts);
     let data = {};
     try {
       data = await res.json();
@@ -1255,20 +1280,41 @@ function mineFailText(res, data, err) {
 }
 
 async function loadMineOnce() {
-  const { res, data } = await apiFetch("/api/mine");
-  if (data && data.ok && Array.isArray(data.items)) {
-    apiState.mine = data.items;
-    apiState.mineError = "";
-    apiState.identified = data.identified !== false;
-    return true;
+  const bases = preferLocaUrls(
+    [apiState.apiBase]
+      .concat(apiState.apiCandidates || [])
+      .filter(function (u, i, a) {
+        return a.indexOf(u) === i;
+      })
+  );
+  if (!bases.length) bases.push("");
+  let lastRes = null;
+  let lastData = null;
+  let lastErr = null;
+  for (let i = 0; i < bases.length; i += 1) {
+    apiState.apiBase = bases[i];
+    try {
+      const { res, data } = await apiFetch("/api/mine");
+      lastRes = res;
+      lastData = data;
+      if (data && data.ok && Array.isArray(data.items)) {
+        apiState.mine = data.items;
+        apiState.mineError = "";
+        apiState.identified = data.identified !== false;
+        return true;
+      }
+      if (data && data.reason === "open_in_max") {
+        apiState.identified = false;
+        apiState.mineError =
+          (data && data.error) || "Откройте из Макса — список и статусы берутся из бота.";
+        return true;
+      }
+    } catch (err) {
+      lastErr = err;
+    }
   }
-  if (data && data.reason === "open_in_max") {
-    apiState.identified = false;
-    apiState.mineError =
-      (data && data.error) || "Откройте из Макса — список и статусы берутся из бота.";
-    return true;
-  }
-  apiState.mineError = mineFailText(res, data, null);
+  if (lastErr) throw lastErr;
+  apiState.mineError = mineFailText(lastRes, lastData, null);
   return false;
 }
 
