@@ -181,6 +181,22 @@ function maxStartParam() {
   return "";
 }
 
+function botChatUrl() {
+  const name = String(BOT_USERNAME || "se13866640_bot").replace(/^@/, "");
+  return name ? `https://max.ru/${name}` : "";
+}
+
+function bindBotLink(el) {
+  if (!el || el.dataset.bound === "1") return;
+  el.dataset.bound = "1";
+  const url = botChatUrl();
+  if (url) el.href = url;
+  el.addEventListener("click", (e) => {
+    e.preventDefault();
+    openMaxOrWeb(el.href || url);
+  });
+}
+
 function openMaxOrWeb(url) {
   if (!url) return;
   const wa = window.WebApp;
@@ -1222,6 +1238,7 @@ function init() {
   $("cta-send").addEventListener("click", openPinStep);
   $("cta-send-preview").addEventListener("click", openPinStep);
   $("cta-pin-send").addEventListener("click", submitVacancy);
+  bindBotLink($("pin-bot-link"));
   $("pin-back").addEventListener("click", () => {
     $("pin-step").hidden = true;
   });
