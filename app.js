@@ -87,7 +87,7 @@ const apiState = {
   identified: false,
   userId: null,
   fixVacancyId: null,
-  mode: "free",
+  mode: "pin_paid",
   leftover: 0,
   modes: {},
   ctaNoPin: "Отправить на модерацию",
@@ -330,14 +330,13 @@ function parseStartMeta(start) {
 
 function letterToMode(letter) {
   if (letter === "W") return "paid";
-  if (letter === "P") return "pin_paid";
-  if (letter === "F") return "free";
+  if (letter === "P" || letter === "F") return "pin_paid";
   return "";
 }
 
 function applyModeForChannel(channelId) {
   const letter = apiState.modes[channelId] || apiState.modes[channelId === "remote" ? "saratov" : channelId];
-  const mode = letterToMode(letter) || apiState.mode || "free";
+  const mode = letterToMode(letter) || apiState.mode || "pin_paid";
   apiState.mode = mode;
   const leftover = apiState.leftover;
   if (mode === "paid") {
