@@ -11,7 +11,7 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta name="hr-bot" content="se13866640_bot" />
     <title>Главный HR</title>
-    <link rel="stylesheet" href="styles.css?v=29" />
+    <link rel="stylesheet" href="styles.css?v=30" />
   </head>
   <body>
     <div class="shell">
@@ -250,9 +250,6 @@
           </button>
         </div>
         <p class="micro pin-price-hint" id="pin-hint">Цена закрепа указана в боте — придёт сообщением.</p>
-        <p class="pin-bot-wrap">
-          <a class="pin-bot-link" id="pin-bot-link" href="https://max.ru/se13866640_bot">Открыть бота</a>
-        </p>
         <p class="form-error" id="pin-error" hidden></p>
         <button class="cta" type="button" id="cta-pin-send">Отправить на модерацию</button>
         <button class="cta" type="button" id="pin-back" style="margin-top:10px;background:transparent;border:1px solid rgba(157,140,255,.35)">Назад к форме</button>
@@ -269,6 +266,15 @@
       </div>
     </div>
 
+    <div class="sheet" id="bot-pay-step" hidden>
+      <div class="sheet-card">
+        <h3>Вам в бота</h3>
+        <p id="bot-pay-msg">Счёт на закреп придёт сообщением в боте. Откройте чат — там сумма и как оплатить.</p>
+        <a class="cta pin-bot-link" id="bot-pay-open" href="https://max.ru/se13866640_bot">Открыть бота</a>
+        <button class="cta cta-ghost" type="button" id="bot-pay-back">Назад</button>
+      </div>
+    </div>
+
     <div class="sheet" id="subscribe-step" hidden>
       <div class="sheet-card">
         <h3>Два условия</h3>
@@ -280,6 +286,6 @@
     </div>
 
     <script src="https://st.max.ru/js/max-web-app.js"></script>
-    <script src="app.js?v=29"></script>
+    <script src="app.js?v=30"></script>
   </body>
 </html>
