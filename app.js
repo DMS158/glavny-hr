@@ -278,19 +278,26 @@ function openMaxOrWeb(url) {
 }
 
 async function discoverApi() {
-  try {
-    const r = await fetch("api.json", { cache: "no-store" });
-    if (r.ok) {
-      const j = await r.json();
-      const base = String((j && (j.api || j.url)) || "").replace(/\/$/, "");
-      if (/^https:\/\//i.test(base)) {
-        apiState.apiBase = base;
-        apiState.apiReady = true;
-        return base;
+  const stamp = Date.now();
+  const sources = [
+    "api.json?v=" + stamp,
+    "https://raw.githubusercontent.com/DMS158/glavny-hr/main/api.json?v=" + stamp,
+  ];
+  for (let i = 0; i < sources.length; i += 1) {
+    try {
+      const r = await fetch(sources[i], { cache: "no-store" });
+      if (r.ok) {
+        const j = await r.json();
+        const base = String((j && (j.api || j.url)) || "").replace(/\/$/, "");
+        if (/^https:\/\//i.test(base)) {
+          apiState.apiBase = base;
+          apiState.apiReady = true;
+          return base;
+        }
       }
+    } catch {
+      /* Pages CDN or raw.githubusercontent.com */
     }
-  } catch {
-    /* Pages may not have api.json yet */
   }
   try {
     const r = await fetch("/api/health", { cache: "no-store" });
@@ -315,8 +322,15 @@ async function apiFetch(path, opts) {
   );
   if (initData) headers["X-Max-Init-Data"] = initData;
   const url = (apiState.apiBase || "") + path;
+  const method = String((opts && opts.method) || "GET").toUpperCase();
+  const isGet =
+    method === "GET" ||
+    path.indexOf("/api/mine") === 0 ||
+    path.indexOf("/api/bootstrap") === 0 ||
+    path.indexOf("/api/mode") === 0;
+  const timeoutMs = isGet ? 25000 : 8000;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 8000);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(
       url,
@@ -334,6 +348,7 @@ async function apiFetch(path, opts) {
     const error = new Error(aborted ? "timeout" : "network");
     error.cause = err;
     error.timeout = aborted;
+    error.timeoutMs = timeoutMs;
     throw error;
   } finally {
     clearTimeout(timer);
@@ -1209,7 +1224,7 @@ async function submitVacancy() {
       body: JSON.stringify(payload),
     });
     await waitBusyMin(started);
-    if (data && data.need_subscribe) {
+    if (data && (data.need_subscribe || data.need_start)) {
       restorePinStep();
       showSubscribe(data);
       return;
@@ -1227,7 +1242,7 @@ async function submitVacancy() {
   } catch (err) {
     restorePinStep();
     const msg = err && err.timeout
-      ? "Сервер не ответил за 8 секунд. Откройте «Мои» или отправьте ещё раз."
+      ? "Сервер не ответил вовремя. Откройте «Мои» или отправьте ещё раз."
       : "Нет связи с ботом. Проверьте интернет и нажмите отправку ещё раз.";
     showError(msg, "pin-error");
   } finally {
@@ -1254,14 +1269,13 @@ async function refreshMine() {
       apiState.identified = data.identified !== false;
     } else if (data && data.reason === "open_in_max") {
       apiState.identified = false;
-      apiState.mine = [];
       apiState.mineError = (data && data.error) || "Откройте из Макса — список и статусы берутся из бота.";
     } else if (data && data.error) {
       apiState.mineError = data.error;
     }
   } catch (err) {
     apiState.mineError = err && err.timeout
-      ? "Сервер не ответил за 8 секунд. Список ниже — как был; нажмите «Обновить статусы»."
+      ? "Сервер не ответил вовремя. Список ниже — как был; нажмите «Обновить статусы»."
       : "Не удалось загрузить список. Нажмите «Обновить статусы».";
   }
   renderMine();
