@@ -140,6 +140,7 @@ function resetFormFields() {
   state.channel = keepChannel;
   apiState.fixVacancyId = null;
   apiState.pinChoice = "nopin";
+  setFixBanner("");
   ["title", "company", "schedule", "experience", "salary", "description", "phone", "contact-link", "category"].forEach(
     (id) => {
       const el = $(id);
@@ -712,15 +713,17 @@ function setTab(name) {
 }
 
 function setNav(name) {
+  const screen = name === "mine" ? "mine" : "home";
   document.querySelectorAll(".tabbar-btn").forEach((b) => {
-    b.classList.toggle("is-active", b.dataset.nav === name);
+    b.classList.toggle("is-active", b.dataset.nav === screen);
   });
   document.querySelectorAll(".screen").forEach((s) => {
-    s.classList.toggle("is-active", s.dataset.screen === name);
+    s.classList.toggle("is-active", s.dataset.screen === screen);
   });
-  if (name === "mine") renderMine();
+  if (screen === "mine") renderMine();
   else setTab(document.querySelector(".seg-btn.is-active")?.dataset.tab || "write");
-  $("scroll").scrollTop = 0;
+  const sc = $("scroll");
+  if (sc) sc.scrollTop = 0;
 }
 
 function renderMine() {
@@ -805,16 +808,27 @@ function bindMineCards() {
   });
 }
 
+function setFixBanner(text) {
+  const el = $("fix-banner");
+  if (!el) return;
+  const t = String(text || "").trim();
+  el.hidden = !t;
+  el.textContent = t ? `Модератор просит поправить: ${t}` : "";
+}
+
 function openRevisionFromMine(it) {
   if (!it || !it.can_edit) return;
   apiState.fixVacancyId = it.id;
-  applyDraft(it.fields || it);
+  const draft = it.fields && typeof it.fields === "object" ? it.fields : it;
+  applyDraft(draft);
   renderAllChips();
   renderChannelOpen();
   renderRules();
   renderPreview();
   renderPinStep();
-  setNav("write");
+  setFixBanner(it.comment || draft.comment || "");
+  setNav("home");
+  setTab("write");
 }
 
 function showSubscribe(data) {
@@ -1082,7 +1096,7 @@ function restorePinStep() {
   const success = $("success");
   if (success) success.hidden = true;
   $("pin-step").hidden = false;
-  setNav("form");
+  setNav("home");
 }
 
 async function submitVacancy() {
@@ -1200,6 +1214,7 @@ async function loadBootstrapFix() {
       applyDraft(data.fix);
       renderAllChips();
       renderPreview();
+      setFixBanner(data.fix.comment || "");
     }
     applyModeForChannel(state.channel);
     renderPinStep();
