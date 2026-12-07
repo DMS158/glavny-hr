@@ -594,6 +594,13 @@ textarea::placeholder {
   margin-top: 10px !important;
 }
 
+.bot-pay-amount {
+  font-size: 32px !important;
+  font-weight: 800;
+  color: #f0d080;
+  letter-spacing: 0.02em;
+}
+
 #bot-pay-open.pin-bot-link {
   display: flex;
   align-items: center;
