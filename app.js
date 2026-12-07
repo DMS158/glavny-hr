@@ -235,14 +235,29 @@ async function apiFetch(path, opts) {
   );
   if (initData) headers["X-Max-Init-Data"] = initData;
   const url = (apiState.apiBase || "") + path;
-  const res = await fetch(url, Object.assign({}, opts, { headers, cache: "no-store" }));
-  let data = {};
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
   try {
-    data = await res.json();
-  } catch {
-    data = {};
+    const res = await fetch(
+      url,
+      Object.assign({}, opts, { headers, cache: "no-store", signal: ctrl.signal })
+    );
+    let data = {};
+    try {
+      data = await res.json();
+    } catch {
+      data = {};
+    }
+    return { res, data };
+  } catch (err) {
+    const aborted = err && (err.name === "AbortError" || err.code === 20);
+    const error = new Error(aborted ? "timeout" : "network");
+    error.cause = err;
+    error.timeout = aborted;
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
-  return { res, data };
 }
 
 function parseStartMeta(start) {
@@ -669,11 +684,15 @@ function renderMine() {
         <li><span class="st">ожидает оплату</span> / не оплачено — ${PIN_PAY_HINT}</li>
         <li><span class="st">оплачено</span> — платёж подтверждён, дальше модерация</li>
         <li><span class="st">на модерации</span> / необходимо проверить — у администратора</li>
-        <li><span class="st">необходимо исправить</span> — откройте форму снова из бота</li>
+        <li><span class="st">на исправлении</span> — нажмите карточку, поправьте и отправьте снова</li>
         <li><span class="st">опубликована</span> / <span class="st">отклонено</span></li>
+        <li><span class="st">удалено</span> / <span class="st">заблокировано</span> — строка остаётся, править нельзя</li>
       </ul>
       <button class="cta mine-ask" type="button" id="mine-ask">Обновить статусы</button>
     </div>`;
+  const errHtml = apiState.mineError
+    ? `<div class="mine-empty">${escapeHtml(apiState.mineError)}</div>`
+    : "";
   if (!apiState.identified) {
     box.innerHTML =
       legend +
@@ -681,19 +700,15 @@ function renderMine() {
     bindMineAsk();
     return;
   }
-  if (apiState.mineError) {
-    box.innerHTML = legend + `<div class="mine-empty">${escapeHtml(apiState.mineError)}</div>`;
-    bindMineAsk();
-    return;
-  }
   if (!items.length) {
     box.innerHTML =
       legend +
-      `<div class="mine-empty">Пока нет вакансий. После отправки они появятся здесь со статусом из бота.</div>`;
+      (errHtml ||
+        `<div class="mine-empty">Пока нет вакансий. После отправки они появятся здесь со статусом из бота.</div>`);
     bindMineAsk();
     return;
   }
-  box.innerHTML = items
+  const cards = items
     .map((it) => {
       const hint = it.hint
         ? `<div class="micro mine-hint">${escapeHtml(it.hint)}</div>`
@@ -701,7 +716,10 @@ function renderMine() {
       const comment = it.comment
         ? `<div class="micro">${escapeHtml(it.comment)}</div>`
         : "";
-      return `<article class="mine-card">
+      const edit = Boolean(it.can_edit);
+      const cls = edit ? "mine-card is-edit" : "mine-card is-static";
+      const role = edit ? ' role="button" tabindex="0"' : "";
+      return `<article class="${cls}" data-id="${escapeHtml(String(it.id || ""))}"${role}>
         <strong>${escapeHtml(it.title)}</strong>
         <div class="micro">${escapeHtml(it.city)} · ${escapeHtml(it.company)}</div>
         <span class="st">${escapeHtml(it.status)}</span>
@@ -709,14 +727,44 @@ function renderMine() {
       </article>`;
     })
     .join("");
-  box.innerHTML = legend + box.innerHTML;
+  box.innerHTML = legend + errHtml + cards;
   bindMineAsk();
+  bindMineCards();
 }
 
 function bindMineAsk() {
   const btn = $("mine-ask");
   if (!btn) return;
   btn.addEventListener("click", () => refreshMine());
+}
+
+function bindMineCards() {
+  document.querySelectorAll(".mine-card.is-edit").forEach((card) => {
+    const open = () => {
+      const id = Number(card.getAttribute("data-id") || 0);
+      const row = apiState.mine.find((it) => Number(it.id) === id);
+      if (row) openRevisionFromMine(row);
+    };
+    card.addEventListener("click", open);
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        open();
+      }
+    });
+  });
+}
+
+function openRevisionFromMine(it) {
+  if (!it || !it.can_edit) return;
+  apiState.fixVacancyId = it.id;
+  applyDraft(it.fields || it);
+  renderAllChips();
+  renderChannelOpen();
+  renderRules();
+  renderPreview();
+  renderPinStep();
+  setNav("write");
 }
 
 function showSubscribe(data) {
@@ -899,7 +947,7 @@ function goToMineAfterSubmit(data) {
   clearFormStorage();
   setNav("mine");
   renderMine();
-  pollMine();
+  refreshMine();
 }
 
 function rateLimitMessage(data) {
@@ -959,7 +1007,10 @@ async function submitVacancy() {
     }
     goToMineAfterSubmit(data);
   } catch (err) {
-    showError("Нет связи с ботом. Проверьте интернет и нажмите отправку ещё раз.", "pin-error");
+    const msg = err && err.timeout
+      ? "Сервер не ответил за 8 секунд. Откройте «Мои» или отправьте ещё раз."
+      : "Нет связи с ботом. Проверьте интернет и нажмите отправку ещё раз.";
+    showError(msg, "pin-error");
   } finally {
     apiState.submitInFlight = false;
     if (btn) btn.disabled = false;
@@ -989,18 +1040,12 @@ async function refreshMine() {
     } else if (data && data.error) {
       apiState.mineError = data.error;
     }
-  } catch {
-    apiState.mineError = "Не удалось загрузить список. Нажмите «Обновить статусы».";
+  } catch (err) {
+    apiState.mineError = err && err.timeout
+      ? "Сервер не ответил за 8 секунд. Список ниже — как был; нажмите «Обновить статусы»."
+      : "Не удалось загрузить список. Нажмите «Обновить статусы».";
   }
   renderMine();
-}
-
-async function pollMine(times = 4, delayMs = 1600) {
-  await refreshMine();
-  for (let i = 1; i < times; i += 1) {
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
-    await refreshMine();
-  }
 }
 
 async function loadBootstrapFix() {
