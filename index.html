@@ -11,7 +11,7 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta name="hr-bot" content="se13866640_bot" />
     <title>Главный HR</title>
-    <link rel="stylesheet" href="styles.css?v=30" />
+    <link rel="stylesheet" href="styles.css?v=31" />
   </head>
   <body>
     <div class="shell">
@@ -256,12 +256,19 @@
       </div>
     </div>
 
+    <div class="sheet" id="busy-step" hidden>
+      <div class="sheet-card">
+        <div class="busy-spin" aria-hidden="true"></div>
+        <h3>Обработка</h3>
+        <p id="busy-msg">Отправляем вакансию. Это займёт несколько секунд.</p>
+      </div>
+    </div>
+
     <div class="sheet" id="success" hidden>
       <div class="sheet-card">
         <div class="ok-mark">✓</div>
-        <h3>Отправлено на модерацию</h3>
-        <p>Вакансия ушла боту. Дальше — чат с ботом: модерация или счёт на оплату.</p>
-        <article class="channel-post result-post" id="result-post"></article>
+        <h3 id="success-title">Отправлено на модерацию</h3>
+        <p id="success-msg">Ожидайте. Пока можете перейти в «Мои» и следить за статусом вашей вакансии.</p>
         <button class="cta" type="button" id="success-ok">Смотреть в Мои</button>
       </div>
     </div>
@@ -286,6 +293,6 @@
     </div>
 
     <script src="https://st.max.ru/js/max-web-app.js"></script>
-    <script src="app.js?v=30"></script>
+    <script src="app.js?v=31"></script>
   </body>
 </html>
