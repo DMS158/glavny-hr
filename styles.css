@@ -932,6 +932,19 @@ a.cta {
   margin-top: 10px;
 }
 
+.mine-card.is-edit {
+  cursor: pointer;
+}
+
+.mine-card.is-edit:hover,
+.mine-card.is-edit:focus {
+  outline: 1px solid var(--mint);
+}
+
+.mine-card.is-static {
+  cursor: default;
+}
+
 .mine-card .st {
   display: inline-block;
   margin-top: 8px;
