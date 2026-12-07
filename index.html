@@ -11,7 +11,7 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta name="hr-bot" content="se13866640_bot" />
     <title>Главный HR</title>
-    <link rel="stylesheet" href="styles.css?v=26" />
+    <link rel="stylesheet" href="styles.css?v=27" />
   </head>
   <body>
     <div class="shell">
@@ -239,8 +239,17 @@
     <div class="sheet" id="pin-step" hidden>
       <div class="sheet-card">
         <h3>Как опубликовать</h3>
-        <div class="chips wrap" id="pin-choice-chips"></div>
-        <p class="micro" id="pin-hint" hidden></p>
+        <div class="chips wrap pin-choices" id="pin-choice-chips">
+          <button type="button" class="chip pin-opt" data-id="nopin" aria-pressed="true">
+            Без закреплённого сообщения
+            <span class="chip-badge chip-badge-free">бесплатно</span>
+          </button>
+          <button type="button" class="chip pin-opt pin-opt-pay" data-id="pin" aria-pressed="false">
+            С закреплённым сообщением
+            <span class="chip-badge chip-badge-pay">платно</span>
+          </button>
+        </div>
+        <p class="micro pin-price-hint" id="pin-hint">Цена закрепа указана в боте — придёт сообщением.</p>
         <p class="form-error" id="pin-error" hidden></p>
         <button class="cta" type="button" id="cta-pin-send">Отправить на модерацию</button>
         <button class="cta" type="button" id="pin-back" style="margin-top:10px;background:transparent;border:1px solid rgba(157,140,255,.35)">Назад к форме</button>
@@ -268,6 +277,6 @@
     </div>
 
     <script src="https://st.max.ru/js/max-web-app.js"></script>
-    <script src="app.js?v=26"></script>
+    <script src="app.js?v=27"></script>
   </body>
 </html>
