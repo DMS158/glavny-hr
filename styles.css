@@ -1081,6 +1081,22 @@ a.cta {
   box-shadow: 0 -20px 50px rgba(0, 0, 0, 0.4);
 }
 
+.busy-spin {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 12px;
+  border-radius: 50%;
+  border: 3px solid rgba(157, 140, 255, 0.28);
+  border-top-color: #5fdc78;
+  animation: busy-rot 0.75s linear infinite;
+}
+
+@keyframes busy-rot {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .ok-mark {
   width: 52px;
   height: 52px;
