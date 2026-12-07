@@ -881,6 +881,19 @@ function refreshMine({ requestBot = false } = {}) {
 function bootstrap() {
   const initData = maxInitData();
   const start = maxStartParam();
+  if (/^HR1z_|^HR1_/.test(start) || start === "hrlist") {
+    apiState.identified = true;
+    const sheet = $("success");
+    if (sheet && start !== "hrlist") {
+      const title = sheet.querySelector("h3");
+      const p = sheet.querySelector("p");
+      if (title) title.textContent = "Передано боту";
+      if (p)
+        p.textContent =
+          "Смотрите чат с ботом: счёт на оплату или «принял на модерацию». Если чат пустой — закройте мини-приложение и откройте диалог с ботом.";
+      sheet.hidden = false;
+    }
+  }
   let userId = null;
   try {
     const wa = window.WebApp;
