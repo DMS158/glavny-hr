@@ -552,6 +552,48 @@ textarea::placeholder {
   color: var(--mint);
 }
 
+.pin-choices {
+  justify-content: center;
+}
+
+.pin-opt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  max-width: 100%;
+  border-radius: 16px;
+  text-align: center;
+  line-height: 1.25;
+}
+
+.pin-opt-pay {
+  border-color: #f0d080;
+  box-shadow: 0 0 0 1px rgba(240, 208, 128, 0.55);
+}
+
+.pin-opt-pay.is-on {
+  border-color: #f0d080;
+  box-shadow: 0 0 0 1px rgba(240, 208, 128, 0.7);
+}
+
+.chip-badge {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #5fdc78;
+}
+
+.chip-badge-pay,
+.chip-badge-free {
+  color: #5fdc78;
+}
+
+.pin-price-hint {
+  margin-top: 10px !important;
+}
+
 .photos {
   display: flex;
   flex-wrap: wrap;
