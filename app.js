@@ -79,6 +79,9 @@ const PIN_PAY_HINT = "Перейдите в бота, чтобы оплатит�
 const PIN_HINT_PAID = "Цена закрепа указана в боте — придёт сообщением.";
 const PIN_HINT_FREE = "Закреп в этом городе тоже бесплатный.";
 const PIN_HINT_POST = "Публикация платная. Цена придёт сообщением в боте.";
+const BUSY_MIN_MS = 800;
+const SUCCESS_WAIT = "Ожидайте. Пока можете перейти в «Мои» и следить за статусом вашей вакансии.";
+const SUCCESS_PAY = "Счёт ушёл в чат с ботом. Оплатите там — статус появится в «Мои».";
 
 const apiState = {
   identified: false,
@@ -189,6 +192,30 @@ function botChatUrl() {
 function hideBotPaySheet() {
   const sheet = $("bot-pay-step");
   if (sheet) sheet.hidden = true;
+}
+
+function hideBusy() {
+  const sheet = $("busy-step");
+  if (sheet) sheet.hidden = true;
+}
+
+function showBusy(text) {
+  const sheet = $("busy-step");
+  const msg = $("busy-msg");
+  if (msg) {
+    msg.textContent = text || "Отправляем вакансию. Это займёт несколько секунд.";
+  }
+  $("pin-step").hidden = true;
+  hideBotPaySheet();
+  const success = $("success");
+  if (success) success.hidden = true;
+  if (sheet) sheet.hidden = false;
+}
+
+function waitBusyMin(started) {
+  const left = BUSY_MIN_MS - (Date.now() - started);
+  if (left <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, left));
 }
 
 function showBotPaySheet() {
@@ -805,6 +832,7 @@ function showSubscribe(data) {
       openMaxOrWeb(url);
     };
   }
+  hideBusy();
   $("pin-step").hidden = true;
   if (sheet) sheet.hidden = false;
 }
@@ -1007,15 +1035,24 @@ function goToMineAfterSubmit(data) {
     if (paidPath && !row.status) row.status = "ожидает оплату";
     rememberMineFromServer(row);
   }
-  const sheet = $("success");
-  if (sheet) sheet.hidden = true;
+  hideBusy();
   hideBotPaySheet();
   $("pin-step").hidden = true;
   resetFormFields();
   clearFormStorage();
-  setNav("mine");
   renderMine();
   refreshMine();
+  const title = $("success-title");
+  const msg = $("success-msg");
+  if (paidPath) {
+    if (title) title.textContent = "Счёт в боте";
+    if (msg) msg.textContent = SUCCESS_PAY;
+  } else {
+    if (title) title.textContent = "Отправлено на модерацию";
+    if (msg) msg.textContent = SUCCESS_WAIT;
+  }
+  const sheet = $("success");
+  if (sheet) sheet.hidden = false;
 }
 
 function optimisticMineRow(form, pin) {
@@ -1036,16 +1073,14 @@ function optimisticMineRow(form, pin) {
 
 function showMineSending(row) {
   rememberMineFromServer(row);
-  const sheet = $("success");
-  if (sheet) sheet.hidden = true;
-  hideBotPaySheet();
-  $("pin-step").hidden = true;
-  setNav("mine");
-  renderMine();
+  showBusy();
 }
 
 function restorePinStep() {
+  hideBusy();
   hideBotPaySheet();
+  const success = $("success");
+  if (success) success.hidden = true;
   $("pin-step").hidden = false;
   setNav("form");
 }
@@ -1082,11 +1117,13 @@ async function submitVacancy() {
     };
     if (apiState.fixVacancyId) payload.vacancy_id = apiState.fixVacancyId;
     const goBot = submitGoesToBot();
-    if (!goBot) showMineSending(optimisticMineRow(d, extra.with_pin));
+    const started = Date.now();
+    showMineSending(optimisticMineRow(d, extra.with_pin));
     const { res, data } = await apiFetch("/api/submit", {
       method: "POST",
       body: JSON.stringify(payload),
     });
+    await waitBusyMin(started);
     if (data && data.need_subscribe) {
       restorePinStep();
       showSubscribe(data);
