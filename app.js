@@ -75,7 +75,6 @@ const BOT_USERNAME =
   (document.querySelector('meta[name="hr-bot"]') || {}).content || "se13866640_bot";
 const SUBSCRIBE_MSG = "Чтобы продолжить, подпишитесь на канал и повторите попытку";
 const PIN_PAY_HINT = "Перейдите в бота, чтобы оплатить закреп";
-const FREE_CAP_MSG = "Не чаще одной вакансии в 30 минут.";
 const PIN_CHOICES = [
   { id: "pin", label: "С закреплённым сообщением" },
   { id: "nopin", label: "Без закреплённого сообщения" },
@@ -950,11 +949,6 @@ function goToMineAfterSubmit(data) {
   refreshMine();
 }
 
-function rateLimitMessage(data) {
-  const msg = (data && (data.message || data.error)) || FREE_CAP_MSG;
-  return msg;
-}
-
 async function submitVacancy() {
   if (apiState.submitInFlight) return;
   apiState.submitInFlight = true;
@@ -992,10 +986,6 @@ async function submitVacancy() {
     });
     if (data && data.need_subscribe) {
       showSubscribe(data);
-      return;
-    }
-    if (res.status === 429 || (data && data.status === "rate_limited")) {
-      showError(rateLimitMessage(data), "pin-error");
       return;
     }
     if (!res.ok || !data || !data.ok) {
