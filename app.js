@@ -280,9 +280,9 @@ function openMaxOrWeb(url) {
 async function discoverApi() {
   const stamp = Date.now() + "-" + Math.random().toString(36).slice(2, 8);
   const sources = [
-    "api.json?v=" + stamp,
-    "https://dms158.github.io/glavny-hr/api.json?v=" + stamp,
     "https://raw.githubusercontent.com/DMS158/glavny-hr/main/api.json?v=" + stamp,
+    "https://dms158.github.io/glavny-hr/api.json?v=" + stamp,
+    "api.json?v=" + stamp,
   ];
   for (let i = 0; i < sources.length; i += 1) {
     try {
