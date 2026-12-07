@@ -310,31 +310,99 @@ function selectedChipValue(containerId) {
   return String(on.getAttribute("data-id") || on.textContent || "").trim();
 }
 
+function categoryFromIndex(raw) {
+  const s = String(raw == null ? "" : raw).trim();
+  if (!s) return "";
+  if (/^\d+$/.test(s)) {
+    const idx = parseInt(s, 10);
+    if (idx >= 0 && idx < CATEGORIES.length) return CATEGORIES[idx];
+  }
+  return s;
+}
+
 function setCategory(value) {
-  const v = typeof value === "string" ? value.trim() : chipLabel(value).trim();
+  const v = categoryFromIndex(typeof value === "string" ? value.trim() : chipLabel(value).trim());
   state.category = v;
   const hidden = $("category");
   if (hidden) hidden.value = v;
+  const box = $("cat-chips");
+  if (box) box.setAttribute("data-selected", v);
+}
+
+function readCategory() {
+  const hidden = $("category") ? $("category").value.trim() : "";
+  const box = $("cat-chips");
+  const fromBox = box ? String(box.getAttribute("data-selected") || "").trim() : "";
+  const raw =
+    categoryFromIndex(state.category) ||
+    categoryFromIndex(hidden) ||
+    categoryFromIndex(fromBox) ||
+    categoryFromIndex(selectedChipValue("cat-chips"));
+  if (raw && state.category !== raw) setCategory(raw);
+  return raw;
+}
+
+function selectedListFor(selected, multi) {
+  if (multi) return (Array.isArray(selected) ? selected : []).map(String);
+  if (selected == null || selected === "") return [];
+  return [String(selected)];
+}
+
+function syncChipOn(el, selected, { multi = false } = {}) {
+  if (!el) return;
+  const selectedList = selectedListFor(selected, multi);
+  el.querySelectorAll(".chip").forEach((btn) => {
+    const on = selectedList.includes(String(btn.getAttribute("data-id") || ""));
+    btn.classList.toggle("is-on", on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+  });
 }
 
 function chips(el, items, selected, onPick, { multi = false } = {}) {
   if (!el) return;
-  el.innerHTML = "";
-  const selectedList = multi
-    ? (Array.isArray(selected) ? selected : []).map(String)
-    : selected == null || selected === ""
-      ? []
-      : [String(selected)];
-  items.forEach((item) => {
-    const id = chipId(item);
-    const label = chipLabel(item);
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "chip" + (selectedList.includes(id) ? " is-on" : "");
-    btn.setAttribute("data-id", id);
-    btn.textContent = label;
-    btn.addEventListener("click", () => onPick(item));
-    el.appendChild(btn);
+  el._chipItems = items;
+  el._chipOnPick = onPick;
+  el._chipMulti = multi;
+  const signature = items.map(chipId).join("\0");
+  if (el.dataset.chipSig !== signature || !el.querySelector(".chip")) {
+    el.innerHTML = "";
+    el.dataset.chipSig = signature;
+    items.forEach((item) => {
+      const id = chipId(item);
+      const label = chipLabel(item);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chip";
+      btn.setAttribute("data-id", id);
+      btn.setAttribute("aria-pressed", "false");
+      btn.textContent = label;
+      el.appendChild(btn);
+    });
+  }
+  syncChipOn(el, selected, { multi });
+  if (el.dataset.chipBound === "1") return;
+  el.dataset.chipBound = "1";
+  let fromPointer = false;
+  const pick = (ev) => {
+    const btn = ev.target && ev.target.closest ? ev.target.closest(".chip") : null;
+    if (!btn || !el.contains(btn)) return;
+    const id = String(btn.getAttribute("data-id") || "");
+    const itemsNow = el._chipItems || [];
+    const item = itemsNow.find((it) => chipId(it) === id) || id;
+    const handler = el._chipOnPick;
+    if (typeof handler === "function") handler(item);
+  };
+  el.addEventListener("pointerdown", (ev) => {
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    fromPointer = true;
+    pick(ev);
+  });
+  el.addEventListener("click", (ev) => {
+    if (fromPointer) {
+      fromPointer = false;
+      return;
+    }
+    pick(ev);
   });
 }
 
@@ -411,10 +479,14 @@ function mdLite(text) {
     .replace(/(^|\n)\* (.+)/g, "$1• $2");
 }
 
+function formatMissing(names) {
+  if (!names.length) return "";
+  if (names.length === 1) return "Заполните " + names[0];
+  return "Заполните: " + names.join(", ");
+}
+
 function readForm() {
-  const hiddenCat = $("category") ? $("category").value.trim() : "";
-  const category = String(state.category || "").trim() || hiddenCat || selectedChipValue("cat-chips");
-  if (category && state.category !== category) setCategory(category);
+  const category = readCategory();
   return {
     channel: state.channel,
     category,
@@ -436,7 +508,7 @@ function readForm() {
 function missingFields(d) {
   const miss = [];
   if (!d.channel) miss.push("канал");
-  if (!String(d.category || "").trim()) miss.push("категорию");
+  if (!categoryFromIndex(d.category)) miss.push("категорию");
   if (!d.title || d.title.length < 2) miss.push("должность");
   if (!d.company || d.company.length < 2) miss.push("компанию");
   if (!scheduleLine(d)) miss.push("график");
@@ -446,7 +518,7 @@ function missingFields(d) {
   const linkOk = d.contactLink && isValidLink(d.contactLink);
   if (d.phone && !isValidPhone(d.phone)) miss.push("корректный телефон");
   else if (d.contactLink && !isValidLink(d.contactLink)) miss.push("ссылку или @ник");
-  else if (!phoneOk && !linkOk) miss.push("телефон или ссылку");
+  else if (!phoneOk && !linkOk) miss.push("контакты");
   return miss;
 }
 
@@ -456,6 +528,7 @@ function formatPost(d) {
   const title = d.title || "Без названия";
   const lines = [
     `📍 ${ch.title}`,
+    `📂 Категория: ${d.category || "не выбрана"}`,
     `🏢 Организация: ${company}`,
     "",
     `🔨 Должность: **${title}**`,
@@ -741,7 +814,7 @@ function renderAllChips() {
   });
   chips($("cat-chips"), CATEGORIES, state.category, (c) => {
     setCategory(c);
-    renderAllChips();
+    syncChipOn($("cat-chips"), state.category);
   });
   chips(
     $("schedule-chips"),
@@ -791,7 +864,7 @@ function openPinStep() {
   showError("");
   showError("", "preview-error");
   if (miss.length) {
-    const msg = "Сначала заполните: " + miss.join(", ") + ".";
+    const msg = formatMissing(miss);
     if (onPreview) showError(msg, "preview-error");
     else showError(msg);
     return;
