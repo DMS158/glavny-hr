@@ -539,6 +539,11 @@ textarea::placeholder {
   border: 1px solid rgba(157, 140, 255, 0.28);
   background: var(--bg-chip);
   color: #d8d2e8;
+  touch-action: manipulation;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .chip.is-on {
