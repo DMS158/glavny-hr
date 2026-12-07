@@ -594,6 +594,19 @@ textarea::placeholder {
   margin-top: 10px !important;
 }
 
+.pin-bot-wrap {
+  margin: 4px 0 14px;
+}
+
+.pin-bot-link {
+  display: inline-block;
+  color: #f0d080;
+  font-weight: 700;
+  font-size: 15px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .photos {
   display: flex;
   flex-wrap: wrap;
