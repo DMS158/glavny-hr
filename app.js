@@ -186,15 +186,23 @@ function botChatUrl() {
   return name ? `https://max.ru/${name}` : "";
 }
 
-function bindBotLink(el) {
-  if (!el || el.dataset.bound === "1") return;
-  el.dataset.bound = "1";
+function hideBotPaySheet() {
+  const sheet = $("bot-pay-step");
+  if (sheet) sheet.hidden = true;
+}
+
+function showBotPaySheet() {
+  const sheet = $("bot-pay-step");
+  const link = $("bot-pay-open");
   const url = botChatUrl();
-  if (url) el.href = url;
-  el.addEventListener("click", (e) => {
-    e.preventDefault();
-    openMaxOrWeb(el.href || url);
-  });
+  if (link && url) link.href = url;
+  $("pin-step").hidden = true;
+  if (sheet) sheet.hidden = false;
+}
+
+function submitGoesToBot() {
+  if (apiState.pinChoice === "pin") return pinAddonIsPaid();
+  return pinPostIsPaid();
 }
 
 function openMaxOrWeb(url) {
@@ -824,6 +832,8 @@ function bindPinChoices() {
     if (id !== "pin" && id !== "nopin") return;
     apiState.pinChoice = id;
     renderPinStep();
+    if (id === "pin" && pinAddonIsPaid()) showBotPaySheet();
+    else hideBotPaySheet();
   };
   chipsEl.addEventListener("pointerdown", (ev) => {
     if (ev.pointerType === "mouse" && ev.button !== 0) return;
@@ -999,6 +1009,7 @@ function goToMineAfterSubmit(data) {
   }
   const sheet = $("success");
   if (sheet) sheet.hidden = true;
+  hideBotPaySheet();
   $("pin-step").hidden = true;
   resetFormFields();
   clearFormStorage();
@@ -1027,12 +1038,14 @@ function showMineSending(row) {
   rememberMineFromServer(row);
   const sheet = $("success");
   if (sheet) sheet.hidden = true;
+  hideBotPaySheet();
   $("pin-step").hidden = true;
   setNav("mine");
   renderMine();
 }
 
 function restorePinStep() {
+  hideBotPaySheet();
   $("pin-step").hidden = false;
   setNav("form");
 }
@@ -1068,7 +1081,8 @@ async function submitVacancy() {
       ...extra,
     };
     if (apiState.fixVacancyId) payload.vacancy_id = apiState.fixVacancyId;
-    showMineSending(optimisticMineRow(d, extra.with_pin));
+    const goBot = submitGoesToBot();
+    if (!goBot) showMineSending(optimisticMineRow(d, extra.with_pin));
     const { res, data } = await apiFetch("/api/submit", {
       method: "POST",
       body: JSON.stringify(payload),
@@ -1086,6 +1100,7 @@ async function submitVacancy() {
       );
       return;
     }
+    if (goBot) openMaxOrWeb(botChatUrl());
     goToMineAfterSubmit(data);
   } catch (err) {
     restorePinStep();
@@ -1238,7 +1253,22 @@ function init() {
   $("cta-send").addEventListener("click", openPinStep);
   $("cta-send-preview").addEventListener("click", openPinStep);
   $("cta-pin-send").addEventListener("click", submitVacancy);
-  bindBotLink($("pin-bot-link"));
+  const botPayOpen = $("bot-pay-open");
+  if (botPayOpen) {
+    const url = botChatUrl();
+    if (url) botPayOpen.href = url;
+    botPayOpen.addEventListener("click", (e) => {
+      e.preventDefault();
+      submitVacancy();
+    });
+  }
+  const botPayBack = $("bot-pay-back");
+  if (botPayBack) {
+    botPayBack.addEventListener("click", () => {
+      hideBotPaySheet();
+      $("pin-step").hidden = false;
+    });
+  }
   $("pin-back").addEventListener("click", () => {
     $("pin-step").hidden = true;
   });
