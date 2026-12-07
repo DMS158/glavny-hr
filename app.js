@@ -76,9 +76,10 @@ const BOT_USERNAME =
 const SUBSCRIBE_MSG =
   "Чтобы продолжить, нажмите Старт у бота и подпишитесь на канал, куда отправляете вакансию";
 const PIN_PAY_HINT = "Перейдите в бота, чтобы оплатить закреп";
-const PIN_HINT_PAID = "Цена закрепа указана в боте — придёт сообщением.";
+const PIN_HINT_PAID = "Закреп платный. Сумма — как в боте, для этого города.";
 const PIN_HINT_FREE = "Закреп в этом городе тоже бесплатный.";
-const PIN_HINT_POST = "Публикация платная. Цена придёт сообщением в боте.";
+const PIN_HINT_POST = "Публикация платная. Сумма — как в боте, для этого города.";
+const BOT_PAY_NEED = "Вам необходимо перейти в бота, чтобы оплатить. Счёт придёт сообщением в чат.";
 const BUSY_MIN_MS = 800;
 const SUCCESS_WAIT = "Ожидайте. Пока можете перейти в «Мои» и следить за статусом вашей вакансии.";
 const SUCCESS_PAY = "Счёт ушёл в чат с ботом. Оплатите там — статус появится в «Мои».";
@@ -98,6 +99,8 @@ const apiState = {
   apiBase: "",
   apiReady: false,
   submitInFlight: false,
+  pinPrice: 0,
+  pricePost: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -219,18 +222,34 @@ function waitBusyMin(started) {
   return new Promise((resolve) => setTimeout(resolve, left));
 }
 
+function pinChipPrice(id) {
+  const pin = Math.max(0, Number(apiState.pinPrice) || 0);
+  const post = Math.max(0, Number(apiState.pricePost) || 0);
+  if (id === "pin") {
+    if (pinPostIsPaid()) return post + pin;
+    if (pinAddonIsPaid()) return pin;
+    return 0;
+  }
+  if (pinPostIsPaid()) return post;
+  return 0;
+}
+
 function showBotPaySheet() {
   const sheet = $("bot-pay-step");
   const link = $("bot-pay-open");
+  const title = $("bot-pay-title");
+  const msg = $("bot-pay-msg");
+  const amount = pinChipPrice(apiState.pinChoice);
   const url = botChatUrl();
   if (link && url) link.href = url;
+  if (title) title.textContent = amount > 0 ? formatRub(amount) : "Оплата в боте";
+  if (msg) msg.textContent = BOT_PAY_NEED;
   $("pin-step").hidden = true;
   if (sheet) sheet.hidden = false;
 }
 
 function submitGoesToBot() {
-  if (apiState.pinChoice === "pin") return pinAddonIsPaid();
-  return pinPostIsPaid();
+  return pinChipPrice(apiState.pinChoice) > 0;
 }
 
 function openMaxOrWeb(url) {
@@ -328,6 +347,21 @@ function parseStartMeta(start) {
   return meta;
 }
 
+function formatRub(n) {
+  const v = Math.max(0, Math.round(Number(n) || 0));
+  return `${v} ₽`;
+}
+
+function applyPricesFromApi(data) {
+  if (!data || typeof data !== "object") return;
+  if (data.mode) apiState.mode = data.mode;
+  if (typeof data.leftover === "number") apiState.leftover = data.leftover;
+  if (typeof data.pin_price === "number") apiState.pinPrice = data.pin_price;
+  if (typeof data.price_post === "number") apiState.pricePost = data.price_post;
+  if (data.cta_no_pin) apiState.ctaNoPin = data.cta_no_pin;
+  if (data.cta_pin) apiState.ctaPin = data.cta_pin;
+}
+
 function letterToMode(letter) {
   if (letter === "W") return "paid";
   if (letter === "P" || letter === "F") return "pin_paid";
@@ -351,8 +385,18 @@ function applyModeForChannel(channelId) {
   }
   const banner = $("mode-banner");
   if (banner) {
-    banner.textContent = "";
-    banner.hidden = true;
+    const pin = Number(apiState.pinPrice) || 0;
+    const post = Number(apiState.pricePost) || 0;
+    if (pinPostIsPaid()) {
+      banner.textContent = `Платный режим. Публикация ${formatRub(post)}. Закреп ${formatRub(pin)}.`;
+      banner.hidden = false;
+    } else if (pin > 0) {
+      banner.textContent = `Бесплатный режим. Закреп ${formatRub(pin)}.`;
+      banner.hidden = false;
+    } else {
+      banner.textContent = "";
+      banner.hidden = true;
+    }
   }
 }
 
@@ -873,7 +917,7 @@ function bindPinChoices() {
     if (id !== "pin" && id !== "nopin") return;
     apiState.pinChoice = id;
     renderPinStep();
-    if (id === "pin" && pinAddonIsPaid()) showBotPaySheet();
+    if (pinChipPrice(id) > 0) showBotPaySheet();
     else hideBotPaySheet();
   };
   chipsEl.addEventListener("pointerdown", (ev) => {
@@ -892,9 +936,10 @@ function renderPinStep() {
       btn.classList.toggle("is-on", on);
       btn.setAttribute("aria-pressed", on ? "true" : "false");
       const badge = btn.querySelector(".chip-badge");
-      const paid = id === "pin" ? pinAddonIsPaid() : pinPostIsPaid();
+      const amount = pinChipPrice(id);
+      const paid = amount > 0;
       if (badge) {
-        badge.textContent = paid ? "платно" : "бесплатно";
+        badge.textContent = paid ? `платно · ${formatRub(amount)}` : "бесплатно";
         badge.classList.toggle("chip-badge-pay", paid);
         badge.classList.toggle("chip-badge-free", !paid);
       }
@@ -903,9 +948,15 @@ function renderPinStep() {
   }
   const hint = $("pin-hint");
   if (hint) {
-    if (pinPostIsPaid()) hint.textContent = PIN_HINT_POST;
-    else if (pinAddonIsPaid()) hint.textContent = PIN_HINT_PAID;
-    else hint.textContent = PIN_HINT_FREE;
+    const pin = Number(apiState.pinPrice) || 0;
+    const post = Number(apiState.pricePost) || 0;
+    if (pinPostIsPaid()) {
+      hint.textContent = `Публикация ${formatRub(post)}. Закреп ${formatRub(pin)}. ${BOT_PAY_NEED}`;
+    } else if (pin > 0) {
+      hint.textContent = `Закреп ${formatRub(pin)}. ${BOT_PAY_NEED}`;
+    } else {
+      hint.textContent = PIN_HINT_FREE;
+    }
     hint.hidden = false;
   }
   const btn = $("cta-pin-send");
@@ -1034,6 +1085,7 @@ function openPinStep() {
   showError("", "pin-error");
   renderPinStep();
   $("pin-step").hidden = false;
+  loadModeFromApi();
 }
 
 function rememberMineFromServer(row) {
@@ -1200,10 +1252,7 @@ async function loadBootstrapFix() {
     const { data } = await apiFetch("/api/bootstrap");
     if (!data || !data.ok) return;
     if (data.identified) apiState.identified = true;
-    if (typeof data.leftover === "number") apiState.leftover = data.leftover;
-    if (data.mode) apiState.mode = data.mode;
-    if (data.cta_no_pin) apiState.ctaNoPin = data.cta_no_pin;
-    if (data.cta_pin) apiState.ctaPin = data.cta_pin;
+    applyPricesFromApi(data);
     const formEmpty =
       !String(state.category || "").trim() &&
       !($("title") && $("title").value.trim()) &&
@@ -1226,10 +1275,7 @@ async function loadModeFromApi() {
   try {
     const { data } = await apiFetch("/api/mode?city=" + encodeURIComponent(state.channel));
     if (!data || !data.ok) return;
-    apiState.mode = data.mode || apiState.mode;
-    if (typeof data.leftover === "number") apiState.leftover = data.leftover;
-    if (data.cta_no_pin) apiState.ctaNoPin = data.cta_no_pin;
-    if (data.cta_pin) apiState.ctaPin = data.cta_pin;
+    applyPricesFromApi(data);
     applyModeForChannel(state.channel);
     renderPinStep();
   } catch {
