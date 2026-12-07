@@ -875,6 +875,18 @@ a.cta {
   font-size: 14px;
 }
 
+.fix-banner {
+  color: #f0d080;
+  background: rgba(240, 208, 128, 0.12);
+  border: 1px solid rgba(240, 208, 128, 0.35);
+  border-radius: 14px;
+  padding: 12px 14px;
+  font-size: 14px;
+  line-height: 1.4;
+  margin: 0 0 14px;
+  text-align: left;
+}
+
 .draft-meta {
   display: flex;
   justify-content: space-between;
