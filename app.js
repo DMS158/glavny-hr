@@ -346,10 +346,14 @@ async function apiFetch(path, opts) {
     path.indexOf("/api/bootstrap") === 0 ||
     path.indexOf("/api/mode") === 0;
   const isLoca = /loca\.lt/i.test(apiState.apiBase || "");
-  // No custom headers: loca.lt swallows CORS OPTIONS, so phone never hits /api/mine.
+  // loca.lt interstitial (511) unless Bypass-Tunnel-Reminder. Query param is ignored.
+  // Custom header triggers CORS OPTIONS — our API answers 204; interstitial now CORS-opens OPTIONS.
   const headers = {};
   if (!isGet) {
     headers["Content-Type"] = "text/plain;charset=UTF-8";
+  }
+  if (isLoca) {
+    headers["Bypass-Tunnel-Reminder"] = "1";
   }
   Object.assign(headers, (opts && opts.headers) || {});
   const url = apiUrlWithAuth(path, initData, isLoca);
@@ -362,6 +366,16 @@ async function apiFetch(path, opts) {
   }
   try {
     const res = await fetch(url, fetchOpts);
+    if (res.status === 511 && isLoca) {
+      const retry = await fetch(url, fetchOpts);
+      let data = {};
+      try {
+        data = await retry.json();
+      } catch {
+        data = {};
+      }
+      return { res: retry, data };
+    }
     let data = {};
     try {
       data = await res.json();
