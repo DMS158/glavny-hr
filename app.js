@@ -280,10 +280,25 @@ function openMaxOrWeb(url) {
 
 function preferLocaUrls(urls) {
   return urls.slice().sort(function (a, b) {
-    const al = /loca\.lt/i.test(a) ? 0 : 1;
-    const bl = /loca\.lt/i.test(b) ? 0 : 1;
-    return al - bl;
+    const rank = function (u) {
+      if (/pinggy|lhr\.life|localhost\.run/i.test(u)) return 0;
+      if (/trycloudflare/i.test(u)) return 1;
+      if (/loca\.lt/i.test(u)) return 2;
+      return 1;
+    };
+    return rank(a) - rank(b);
   });
+}
+
+function requestMineInChat() {
+  const wa = window.WebApp;
+  try {
+    if (wa && typeof wa.sendData === "function") wa.sendData("hrlist");
+  } catch {
+    /* Max WebView without sendData */
+  }
+  const url = botChatUrl();
+  if (url) openMaxOrWeb(url + "?startapp=hrlist");
 }
 
 async function discoverApi() {
@@ -838,6 +853,7 @@ function renderMine() {
         <li><span class="st">удалено</span> / <span class="st">заблокировано</span> — строка остаётся, править нельзя</li>
       </ul>
       <button class="cta mine-ask" type="button" id="mine-ask">Обновить статусы</button>
+      <button class="cta mine-ask" type="button" id="mine-chat">Показать список в чате с ботом</button>
     </div>`;
   const errHtml = apiState.mineError
     ? `<div class="mine-empty">${escapeHtml(apiState.mineError)}</div>`
@@ -883,8 +899,9 @@ function renderMine() {
 
 function bindMineAsk() {
   const btn = $("mine-ask");
-  if (!btn) return;
-  btn.addEventListener("click", () => refreshMine());
+  if (btn) btn.addEventListener("click", () => refreshMine());
+  const chat = $("mine-chat");
+  if (chat) chat.addEventListener("click", () => requestMineInChat());
 }
 
 function bindMineCards() {
@@ -1342,7 +1359,8 @@ async function refreshMine() {
     await discoverApi();
   }
   if (!apiState.apiReady && !apiState.apiBase) {
-    apiState.mineError = "Нет адреса API (api.json). Нажмите «Обновить статусы».";
+    apiState.mineError =
+      "Нет связи с ботом через интернет. Нажмите «Показать список в чате с ботом».";
     renderMine();
     return;
   }
@@ -1353,7 +1371,9 @@ async function refreshMine() {
       await discoverApi();
       await loadMineOnce();
     } catch (err2) {
-      apiState.mineError = mineFailText(null, null, err2 || err);
+      apiState.mineError =
+        mineFailText(null, null, err2 || err) +
+        " Или нажмите «Показать список в чате с ботом».";
     }
   }
   renderMine();
