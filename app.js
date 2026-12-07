@@ -70,9 +70,12 @@ const CONTACT_METHODS = [
 
 const DESC_LIMIT = 2500;
 const STORE_DRAFT = "hr-vacancy-draft";
+const STORE_DRAFT_OLD = "hr-vacancy-beta-draft";
 const BOT_USERNAME =
   (document.querySelector('meta[name="hr-bot"]') || {}).content || "se13866640_bot";
 const SUBSCRIBE_MSG = "Чтобы продолжить, подпишитесь на канал и повторите попытку";
+const PIN_PAY_HINT = "Перейдите в бота, чтобы оплатить закреп";
+const FREE_CAP_MSG = "Не чаще одной вакансии в 30 минут.";
 const PIN_CHOICES = [
   { id: "pin", label: "С закреплённым сообщением" },
   { id: "nopin", label: "Без закреплённого сообщения" },
@@ -92,12 +95,13 @@ const apiState = {
   mineError: "",
   apiBase: "",
   apiReady: false,
+  submitInFlight: false,
 };
 
 const $ = (id) => document.getElementById(id);
 const state = {
   channel: "surgut",
-  category: "Торговля",
+  category: "",
   schedules: [],
   salaryMode: "from",
   salaryPeriod: "month",
@@ -109,22 +113,41 @@ function channelById(id) {
   return CHANNELS.find((c) => c.id === key) || CHANNELS[2];
 }
 
-function readStore(key, fallback) {
+function clearFormStorage() {
   try {
-    const raw = localStorage.getItem(key);
-    if (raw) return JSON.parse(raw);
+    localStorage.removeItem(STORE_DRAFT);
+    localStorage.removeItem(STORE_DRAFT_OLD);
   } catch {
-    /* ignore broken storage */
+    /* ignore */
   }
-  return fallback;
+  try {
+    sessionStorage.removeItem(STORE_DRAFT);
+    sessionStorage.removeItem(STORE_DRAFT_OLD);
+  } catch {
+    /* ignore */
+  }
 }
 
-function loadDraft() {
-  return readStore(STORE_DRAFT, readStore("hr-vacancy-beta-draft", {}));
-}
-
-function saveDraft() {
-  localStorage.setItem(STORE_DRAFT, JSON.stringify(readForm()));
+function resetFormFields() {
+  const keepChannel = state.channel;
+  state.category = "";
+  state.schedules = [];
+  state.salaryMode = "from";
+  state.salaryPeriod = "month";
+  state.contactMethod = "phone";
+  state.channel = keepChannel;
+  apiState.fixVacancyId = null;
+  apiState.pinChoice = "nopin";
+  ["title", "company", "schedule", "experience", "salary", "description", "phone", "contact-link"].forEach(
+    (id) => {
+      const el = $(id);
+      if (el) el.value = "";
+    }
+  );
+  renderAllChips();
+  renderChannelOpen();
+  renderRules();
+  renderPreview();
 }
 
 function bindMaxWebApp() {
@@ -546,10 +569,11 @@ function renderMine() {
   $("mine-dot").hidden = items.length === 0;
   $("mine-dot").textContent = String(items.length);
   const legend = `<div class="mine-legend">
-      <p>Статусы с сервера бота. Счёт и решение модератора — <strong>в чат</strong>.</p>
+      <p>Список и статусы — из бота, не с устройства. Закрытие приложения их не стирает.</p>
       <ul>
-        <li><span class="st">ожидает оплату</span> — счёт и реквизиты в чате с ботом</li>
-        <li><span class="st">на модерации</span> — у администратора, ждите ответ в чате</li>
+        <li><span class="st">ожидает оплату</span> / не оплачено — ${PIN_PAY_HINT}</li>
+        <li><span class="st">оплачено</span> — платёж подтверждён, дальше модерация</li>
+        <li><span class="st">на модерации</span> / необходимо проверить — у администратора</li>
         <li><span class="st">необходимо исправить</span> — откройте форму снова из бота</li>
         <li><span class="st">опубликована</span> / <span class="st">отклонено</span></li>
       </ul>
@@ -558,7 +582,7 @@ function renderMine() {
   if (!apiState.identified) {
     box.innerHTML =
       legend +
-      `<div class="mine-empty">Откройте «Главный HR» из чата с ботом в Максе — не из обычного браузера.</div>`;
+      `<div class="mine-empty">Откройте из Макса — список и статусы берутся из бота.</div>`;
     bindMineAsk();
     return;
   }
@@ -570,18 +594,25 @@ function renderMine() {
   if (!items.length) {
     box.innerHTML =
       legend +
-      `<div class="mine-empty">В этой сессии ещё ничего не отправляли. После отправки карточка появится здесь, а статус — в чате с ботом.</div>`;
+      `<div class="mine-empty">Пока нет вакансий. После отправки они появятся здесь со статусом из бота.</div>`;
     bindMineAsk();
     return;
   }
   box.innerHTML = items
-    .map(
-      (it) => `<article class="mine-card">
+    .map((it) => {
+      const hint = it.hint
+        ? `<div class="micro mine-hint">${escapeHtml(it.hint)}</div>`
+        : "";
+      const comment = it.comment
+        ? `<div class="micro">${escapeHtml(it.comment)}</div>`
+        : "";
+      return `<article class="mine-card">
         <strong>${escapeHtml(it.title)}</strong>
         <div class="micro">${escapeHtml(it.city)} · ${escapeHtml(it.company)}</div>
         <span class="st">${escapeHtml(it.status)}</span>
-      </article>`
-    )
+        ${hint}${comment}
+      </article>`;
+    })
     .join("");
   box.innerHTML = legend + box.innerHTML;
   bindMineAsk();
@@ -681,7 +712,6 @@ function renderContactMethod() {
   chips(chipsEl, CONTACT_METHODS, state.contactMethod, (m) => {
     state.contactMethod = m.id;
     renderContactMethod();
-    saveDraft();
   });
   $("contact-phone-block").hidden = state.contactMethod !== "phone";
   $("contact-link-block").hidden = state.contactMethod !== "link";
@@ -697,12 +727,10 @@ function renderAllChips() {
     renderChannelOpen();
     renderRules();
     renderPreview();
-    saveDraft();
   });
   chips($("cat-chips"), CATEGORIES, state.category, (c) => {
     state.category = c;
     renderAllChips();
-    saveDraft();
   });
   chips(
     $("schedule-chips"),
@@ -714,26 +742,22 @@ function renderAllChips() {
       else state.schedules.push(s);
       renderAllChips();
       renderPreview();
-      saveDraft();
     },
     { multi: true }
   );
   chips($("exp-chips"), EXPERIENCE, $("experience").value, (s) => {
     $("experience").value = s;
     renderAllChips();
-    saveDraft();
   });
   chips($("salary-mode-chips"), SALARY_MODES, state.salaryMode, (m) => {
     state.salaryMode = m.id;
     renderAllChips();
     renderPreview();
-    saveDraft();
   });
   chips($("salary-period-chips"), SALARY_PERIODS, state.salaryPeriod, (p) => {
     state.salaryPeriod = p.id;
     renderAllChips();
     renderPreview();
-    saveDraft();
   });
   renderContactMethod();
 }
@@ -747,7 +771,6 @@ function wrapSelection(before, after = before) {
   el.focus();
   el.setSelectionRange(start + before.length, end + before.length);
   renderPreview();
-  saveDraft();
 }
 
 function openPinStep() {
@@ -773,41 +796,36 @@ function openPinStep() {
   $("pin-step").hidden = false;
 }
 
-function rememberMineFromForm(d, status) {
-  const ch = channelById(d.channel);
-  apiState.mine = [
-    {
-      title: d.title || "Без названия",
-      company: d.company || "",
-      city: ch.title,
-      status,
-    },
-    ...apiState.mine.filter((it) => it.title !== d.title),
-  ].slice(0, 50);
+function rememberMineFromServer(row) {
+  if (!row || !row.id) return;
+  apiState.mine = [row, ...apiState.mine.filter((it) => it.id !== row.id)].slice(0, 50);
 }
 
-function showSuccessFromApi(d, data) {
+function goToMineAfterSubmit(data) {
   const paidPath = data && data.status === "pending_payment";
-  const statusLabel = paidPath ? "ожидает оплату" : "на модерации";
-  rememberMineFromForm(d, (data && data.vacancy && data.vacancy.status) || statusLabel);
-  renderPreview();
-  $("result-post").innerHTML = $("channel-post").innerHTML;
-  const sheet = $("success");
-  const title = sheet.querySelector("h3");
-  const p = sheet.querySelector("p");
-  if (paidPath) {
-    if (title) title.textContent = "Оплатите в боте";
-    if (p) p.textContent = (data && data.message) || "Счёт ушёл в чат с ботом. Карту сюда не вводим.";
-  } else {
-    if (title) title.textContent = "Отправлено на модерацию";
-    if (p) p.textContent = (data && data.message) || "Вакансия на рассмотрении. Ответ придёт в чат с ботом.";
+  const row = data && data.vacancy;
+  if (row) {
+    if (paidPath && !row.status) row.status = "ожидает оплату";
+    rememberMineFromServer(row);
   }
+  const sheet = $("success");
+  if (sheet) sheet.hidden = true;
   $("pin-step").hidden = true;
-  sheet.hidden = false;
+  resetFormFields();
+  clearFormStorage();
+  setNav("mine");
+  renderMine();
+  pollMine();
+}
+
+function rateLimitMessage(data) {
+  const msg = (data && (data.message || data.error)) || FREE_CAP_MSG;
+  return msg;
 }
 
 async function submitVacancy() {
-  const d = readForm();
+  if (apiState.submitInFlight) return;
+  apiState.submitInFlight = true;
   showError("", "pin-error");
   const btn = $("cta-pin-send");
   if (btn) btn.disabled = true;
@@ -819,6 +837,7 @@ async function submitVacancy() {
       showError("Сервер бота недоступен. Подождите минуту и нажмите отправку ещё раз.", "pin-error");
       return;
     }
+    const d = readForm();
     const extra = {
       ...d,
       with_pin: apiState.pinChoice === "pin",
@@ -840,6 +859,10 @@ async function submitVacancy() {
       showSubscribe(data);
       return;
     }
+    if (res.status === 429 || (data && data.status === "rate_limited")) {
+      showError(rateLimitMessage(data), "pin-error");
+      return;
+    }
     if (!res.ok || !data || !data.ok) {
       showError(
         (data && (data.message || data.error)) || "Не удалось отправить. Попробуйте ещё раз.",
@@ -847,19 +870,18 @@ async function submitVacancy() {
       );
       return;
     }
-    apiState.fixVacancyId = null;
-    showSuccessFromApi(d, data);
-    refreshMine();
+    goToMineAfterSubmit(data);
   } catch (err) {
     showError("Нет связи с ботом. Проверьте интернет и нажмите отправку ещё раз.", "pin-error");
   } finally {
+    apiState.submitInFlight = false;
     if (btn) btn.disabled = false;
   }
 }
 
 async function refreshMine() {
   if (!apiState.identified) {
-    apiState.mineError = "";
+    apiState.mineError = "Откройте из Макса — список и статусы берутся из бота.";
     renderMine();
     return;
   }
@@ -872,6 +894,11 @@ async function refreshMine() {
     if (data && data.ok && Array.isArray(data.items)) {
       apiState.mine = data.items;
       apiState.mineError = "";
+      apiState.identified = data.identified !== false;
+    } else if (data && data.reason === "open_in_max") {
+      apiState.identified = false;
+      apiState.mine = [];
+      apiState.mineError = (data && data.error) || "Откройте из Макса — список и статусы берутся из бота.";
     } else if (data && data.error) {
       apiState.mineError = data.error;
     }
@@ -879,6 +906,36 @@ async function refreshMine() {
     apiState.mineError = "Не удалось загрузить список. Нажмите «Обновить статусы».";
   }
   renderMine();
+}
+
+async function pollMine(times = 4, delayMs = 1600) {
+  await refreshMine();
+  for (let i = 1; i < times; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    await refreshMine();
+  }
+}
+
+async function loadBootstrapFix() {
+  try {
+    const { data } = await apiFetch("/api/bootstrap");
+    if (!data || !data.ok) return;
+    if (data.identified) apiState.identified = true;
+    if (typeof data.leftover === "number") apiState.leftover = data.leftover;
+    if (data.mode) apiState.mode = data.mode;
+    if (data.cta_no_pin) apiState.ctaNoPin = data.cta_no_pin;
+    if (data.cta_pin) apiState.ctaPin = data.cta_pin;
+    if (data.fix && data.fix.id) {
+      apiState.fixVacancyId = data.fix.id;
+      applyDraft(data.fix);
+      renderAllChips();
+      renderPreview();
+    }
+    applyModeForChannel(state.channel);
+    renderPinStep();
+  } catch {
+    /* start_param mode is enough */
+  }
 }
 
 async function loadModeFromApi() {
@@ -921,7 +978,7 @@ function bootstrap() {
 
 function init() {
   bindMaxWebApp();
-  applyDraft(loadDraft());
+  clearFormStorage();
   bootstrap();
   renderAllChips();
   renderChannelOpen();
@@ -933,12 +990,10 @@ function init() {
     $(id).addEventListener("input", () => {
       renderAllChips();
       renderPreview();
-      saveDraft();
     });
   });
   $("phone").addEventListener("input", () => {
     renderPreview();
-    saveDraft();
   });
   document.querySelectorAll("[data-fmt]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -986,6 +1041,7 @@ function init() {
   });
 
   discoverApi()
+    .then(() => loadBootstrapFix())
     .then(() => loadModeFromApi())
     .then(() => refreshMine())
     .catch(() => {});
