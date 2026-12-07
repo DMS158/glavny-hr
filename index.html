@@ -11,7 +11,7 @@
     <meta http-equiv="Pragma" content="no-cache" />
     <meta name="hr-bot" content="se13866640_bot" />
     <title>Главный HR</title>
-    <link rel="stylesheet" href="styles.css?v=21" />
+    <link rel="stylesheet" href="styles.css?v=22" />
   </head>
   <body>
     <div class="shell">
@@ -97,6 +97,7 @@
                 </h2>
                 <p class="app-card-sub">без вахты и курьеров</p>
                 <p class="mode-banner" id="mode-banner" hidden></p>
+                <input id="category" type="hidden" value="" autocomplete="off" />
               </div>
 
               <nav class="seg" role="tablist" aria-label="Режим формы">
@@ -238,9 +239,8 @@
     <div class="sheet" id="pin-step" hidden>
       <div class="sheet-card">
         <h3>Как опубликовать</h3>
-        <p>Оплата и модерация — только в чате с ботом. Карту сюда вводить не нужно.</p>
         <div class="chips wrap" id="pin-choice-chips"></div>
-        <p class="micro" id="pin-hint"></p>
+        <p class="micro" id="pin-hint" hidden></p>
         <p class="form-error" id="pin-error" hidden></p>
         <button class="cta" type="button" id="cta-pin-send">Отправить на модерацию</button>
         <button class="cta" type="button" id="pin-back" style="margin-top:10px;background:transparent;border:1px solid rgba(157,140,255,.35)">Назад к форме</button>
@@ -268,6 +268,6 @@
     </div>
 
     <script src="https://st.max.ru/js/max-web-app.js"></script>
-    <script src="app.js?v=21"></script>
+    <script src="app.js?v=22"></script>
   </body>
 </html>
