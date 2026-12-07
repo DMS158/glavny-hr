@@ -949,6 +949,36 @@ function goToMineAfterSubmit(data) {
   refreshMine();
 }
 
+function optimisticMineRow(form, pin) {
+  const ch = (CHANNELS || []).find((c) => c.id === form.channel) || {};
+  return {
+    id: apiState.fixVacancyId || -Date.now(),
+    title: form.title || "Без названия",
+    company: form.company || "",
+    city: ch.title || "",
+    city_id: form.channel,
+    status: pin ? "ожидает оплату" : "на модерации",
+    hint: "",
+    comment: "",
+    can_edit: false,
+    fields: {},
+  };
+}
+
+function showMineSending(row) {
+  rememberMineFromServer(row);
+  const sheet = $("success");
+  if (sheet) sheet.hidden = true;
+  $("pin-step").hidden = true;
+  setNav("mine");
+  renderMine();
+}
+
+function restorePinStep() {
+  $("pin-step").hidden = false;
+  setNav("form");
+}
+
 async function submitVacancy() {
   if (apiState.submitInFlight) return;
   apiState.submitInFlight = true;
@@ -980,15 +1010,18 @@ async function submitVacancy() {
       ...extra,
     };
     if (apiState.fixVacancyId) payload.vacancy_id = apiState.fixVacancyId;
+    showMineSending(optimisticMineRow(d, extra.with_pin));
     const { res, data } = await apiFetch("/api/submit", {
       method: "POST",
       body: JSON.stringify(payload),
     });
     if (data && data.need_subscribe) {
+      restorePinStep();
       showSubscribe(data);
       return;
     }
     if (!res.ok || !data || !data.ok) {
+      restorePinStep();
       showError(
         (data && (data.message || data.error)) || "Не удалось отправить. Попробуйте ещё раз.",
         "pin-error"
@@ -997,6 +1030,7 @@ async function submitVacancy() {
     }
     goToMineAfterSubmit(data);
   } catch (err) {
+    restorePinStep();
     const msg = err && err.timeout
       ? "Сервер не ответил за 8 секунд. Откройте «Мои» или отправьте ещё раз."
       : "Нет связи с ботом. Проверьте интернет и нажмите отправку ещё раз.";
