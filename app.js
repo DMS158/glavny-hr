@@ -73,7 +73,8 @@ const STORE_DRAFT = "hr-vacancy-draft";
 const STORE_DRAFT_OLD = "hr-vacancy-beta-draft";
 const BOT_USERNAME =
   (document.querySelector('meta[name="hr-bot"]') || {}).content || "se13866640_bot";
-const SUBSCRIBE_MSG = "Чтобы продолжить, подпишитесь на канал и повторите попытку";
+const SUBSCRIBE_MSG =
+  "Чтобы продолжить, нажмите Старт у бота и подпишитесь на канал, куда отправляете вакансию";
 const PIN_PAY_HINT = "Перейдите в бота, чтобы оплатить закреп";
 const PIN_HINT_PAID = "Цена закрепа указана в боте — придёт сообщением.";
 const PIN_HINT_FREE = "Закреп в этом городе тоже бесплатный.";
@@ -771,8 +772,10 @@ function showSubscribe(data) {
   const link = $("subscribe-open");
   if (msg) msg.textContent = (data && data.message) || SUBSCRIBE_MSG;
   const url = (data && (data.channel_url || data.channelUrl)) || channelById(state.channel).link || "";
+  const title = (data && (data.channel_title || data.channelTitle)) || channelById(state.channel).channel || "";
   if (link) {
     link.href = url || "#";
+    link.textContent = title ? `Открыть «${title}»` : "Открыть канал";
     link.onclick = (e) => {
       e.preventDefault();
       openMaxOrWeb(url);
