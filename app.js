@@ -138,7 +138,7 @@ function resetFormFields() {
   state.channel = keepChannel;
   apiState.fixVacancyId = null;
   apiState.pinChoice = "nopin";
-  ["title", "company", "schedule", "experience", "salary", "description", "phone", "contact-link"].forEach(
+  ["title", "company", "schedule", "experience", "salary", "description", "phone", "contact-link", "category"].forEach(
     (id) => {
       const el = $(id);
       if (el) el.value = "";
@@ -286,33 +286,52 @@ function applyModeForChannel(channelId) {
   }
   const banner = $("mode-banner");
   if (banner) {
-    if (mode === "paid") {
-      banner.textContent =
-        leftover > 0
-          ? "Город платный, но у вас есть слот — без закрепа вакансия уйдёт на модерацию."
-          : "Город платный: после отправки бот пришлёт счёт на публикацию в этот чат.";
-    } else if (mode === "pin_paid") {
-      banner.textContent = "Публикация бесплатная. Закреп — по желанию, оплата только в чате с ботом.";
-    } else {
-      banner.textContent = "Публикация бесплатная. Без закрепа — сразу на модерацию, ответ придёт в чат с ботом.";
-    }
-    banner.hidden = false;
+    banner.textContent = "";
+    banner.hidden = true;
   }
 }
 
+function chipId(item) {
+  if (typeof item === "string" || typeof item === "number") return String(item);
+  if (item && item.id != null && item.id !== "") return String(item.id);
+  return String(item || "");
+}
+
+function chipLabel(item) {
+  if (typeof item === "string" || typeof item === "number") return String(item);
+  return String((item && (item.label || item.title)) || item || "");
+}
+
+function selectedChipValue(containerId) {
+  const box = $(containerId);
+  if (!box) return "";
+  const on = box.querySelector(".chip.is-on");
+  if (!on) return "";
+  return String(on.getAttribute("data-id") || on.textContent || "").trim();
+}
+
+function setCategory(value) {
+  const v = typeof value === "string" ? value.trim() : chipLabel(value).trim();
+  state.category = v;
+  const hidden = $("category");
+  if (hidden) hidden.value = v;
+}
+
 function chips(el, items, selected, onPick, { multi = false } = {}) {
+  if (!el) return;
   el.innerHTML = "";
   const selectedList = multi
-    ? selected.map(String)
-    : selected == null
+    ? (Array.isArray(selected) ? selected : []).map(String)
+    : selected == null || selected === ""
       ? []
       : [String(selected)];
   items.forEach((item) => {
-    const id = item.id != null ? item.id : item;
-    const label = item.label || item.title || String(item);
+    const id = chipId(item);
+    const label = chipLabel(item);
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "chip" + (selectedList.includes(String(id)) ? " is-on" : "");
+    btn.className = "chip" + (selectedList.includes(id) ? " is-on" : "");
+    btn.setAttribute("data-id", id);
     btn.textContent = label;
     btn.addEventListener("click", () => onPick(item));
     el.appendChild(btn);
@@ -393,9 +412,12 @@ function mdLite(text) {
 }
 
 function readForm() {
+  const hiddenCat = $("category") ? $("category").value.trim() : "";
+  const category = String(state.category || "").trim() || hiddenCat || selectedChipValue("cat-chips");
+  if (category && state.category !== category) setCategory(category);
   return {
     channel: state.channel,
-    category: state.category,
+    category,
     title: $("title").value.trim(),
     company: $("company").value.trim(),
     schedules: [...state.schedules],
@@ -414,7 +436,7 @@ function readForm() {
 function missingFields(d) {
   const miss = [];
   if (!d.channel) miss.push("канал");
-  if (!d.category) miss.push("категорию");
+  if (!String(d.category || "").trim()) miss.push("категорию");
   if (!d.title || d.title.length < 2) miss.push("должность");
   if (!d.company || d.company.length < 2) miss.push("компанию");
   if (!scheduleLine(d)) miss.push("график");
@@ -654,19 +676,8 @@ function renderPinStep() {
   });
   const hint = $("pin-hint");
   if (hint) {
-    if (apiState.mode === "paid" && apiState.leftover <= 0) {
-      hint.textContent =
-        "Публикация в этом городе платная. После отправки бот пришлёт счёт в чат. Карту сюда не вводим.";
-    } else if (apiState.mode === "paid" && apiState.leftover > 0) {
-      hint.textContent =
-        "Есть оплаченный слот: без закрепа — сразу на модерацию. Закреп сверх слота — отдельный счёт в чате.";
-    } else if (apiState.mode === "pin_paid") {
-      hint.textContent =
-        "Без закрепа — сразу на модерацию. С закрепом бот пришлёт счёт в этот чат, не картой здесь.";
-    } else {
-      hint.textContent =
-        "Без закрепа — сразу на модерацию. С закрепом, если он платный в городе, счёт придёт в чат с ботом.";
-    }
+    hint.textContent = "";
+    hint.hidden = true;
   }
   const btn = $("cta-pin-send");
   if (btn) btn.textContent = pinCtaLabel();
@@ -676,7 +687,7 @@ function applyDraft(d) {
   if (!d) return;
   const channelId = d.channel || d.city || state.channel;
   state.channel = channelId === "saratov" ? "remote" : channelId;
-  state.category = d.category || state.category;
+  setCategory(d.category || state.category || "");
   state.salaryMode = d.salaryMode || "from";
   state.salaryPeriod = d.salaryPeriod || "month";
   if (Array.isArray(d.schedules)) {
@@ -729,7 +740,7 @@ function renderAllChips() {
     renderPreview();
   });
   chips($("cat-chips"), CATEGORIES, state.category, (c) => {
-    state.category = c;
+    setCategory(c);
     renderAllChips();
   });
   chips(
@@ -846,9 +857,12 @@ async function submitVacancy() {
     const payload = {
       initData: maxInitData(),
       city: d.channel,
+      channel: d.channel,
+      category: d.category,
       pin: apiState.pinChoice === "pin",
       fields: extra,
       with_pin: extra.with_pin,
+      ...extra,
     };
     if (apiState.fixVacancyId) payload.vacancy_id = apiState.fixVacancyId;
     const { res, data } = await apiFetch("/api/submit", {
@@ -925,7 +939,11 @@ async function loadBootstrapFix() {
     if (data.mode) apiState.mode = data.mode;
     if (data.cta_no_pin) apiState.ctaNoPin = data.cta_no_pin;
     if (data.cta_pin) apiState.ctaPin = data.cta_pin;
-    if (data.fix && data.fix.id) {
+    const formEmpty =
+      !String(state.category || "").trim() &&
+      !($("title") && $("title").value.trim()) &&
+      !($("company") && $("company").value.trim());
+    if (data.fix && data.fix.id && formEmpty) {
       apiState.fixVacancyId = data.fix.id;
       applyDraft(data.fix);
       renderAllChips();
@@ -986,11 +1004,17 @@ function init() {
   renderPreview();
   refreshMine();
 
-  ["title", "company", "schedule", "experience", "salary", "description", "contact-link"].forEach((id) => {
+  ["title", "company", "schedule", "salary", "description", "contact-link"].forEach((id) => {
     $(id).addEventListener("input", () => {
-      renderAllChips();
       renderPreview();
     });
+  });
+  $("experience").addEventListener("input", () => {
+    chips($("exp-chips"), EXPERIENCE, $("experience").value, (s) => {
+      $("experience").value = s;
+      renderAllChips();
+    });
+    renderPreview();
   });
   $("phone").addEventListener("input", () => {
     renderPreview();
