@@ -278,9 +278,10 @@ function openMaxOrWeb(url) {
 }
 
 async function discoverApi() {
-  const stamp = Date.now();
+  const stamp = Date.now() + "-" + Math.random().toString(36).slice(2, 8);
   const sources = [
     "api.json?v=" + stamp,
+    "https://dms158.github.io/glavny-hr/api.json?v=" + stamp,
     "https://raw.githubusercontent.com/DMS158/glavny-hr/main/api.json?v=" + stamp,
   ];
   for (let i = 0; i < sources.length; i += 1) {
@@ -1251,6 +1252,41 @@ async function submitVacancy() {
   }
 }
 
+function mineFailText(res, data, err) {
+  if (err && err.timeout) {
+    return (
+      "Сервер не ответил вовремя" +
+      (err.timeoutMs ? " (" + Math.round(err.timeoutMs / 1000) + "с)" : "") +
+      ". Список ниже — как был; нажмите «Обновить статусы»."
+    );
+  }
+  if (data && data.error) return String(data.error);
+  const status = res && res.status ? res.status : 0;
+  if (status) {
+    return "Не удалось загрузить список (HTTP " + status + "). Нажмите «Обновить статусы».";
+  }
+  const detail = err && err.message ? String(err.message) : "сеть/CORS";
+  return "Не удалось загрузить список (" + detail + "). Нажмите «Обновить статусы».";
+}
+
+async function loadMineOnce() {
+  const { res, data } = await apiFetch("/api/mine");
+  if (data && data.ok && Array.isArray(data.items)) {
+    apiState.mine = data.items;
+    apiState.mineError = "";
+    apiState.identified = data.identified !== false;
+    return true;
+  }
+  if (data && data.reason === "open_in_max") {
+    apiState.identified = false;
+    apiState.mineError =
+      (data && data.error) || "Откройте из Макса — список и статусы берутся из бота.";
+    return true;
+  }
+  apiState.mineError = mineFailText(res, data, null);
+  return false;
+}
+
 async function refreshMine() {
   if (!apiState.identified) {
     apiState.mineError = "Откройте из Макса — список и статусы берутся из бота.";
@@ -1258,25 +1294,22 @@ async function refreshMine() {
     return;
   }
   if (!apiState.apiReady && !apiState.apiBase) {
+    await discoverApi();
+  }
+  if (!apiState.apiReady && !apiState.apiBase) {
+    apiState.mineError = "Нет адреса API (api.json). Нажмите «Обновить статусы».";
     renderMine();
     return;
   }
   try {
-    const { data } = await apiFetch("/api/mine");
-    if (data && data.ok && Array.isArray(data.items)) {
-      apiState.mine = data.items;
-      apiState.mineError = "";
-      apiState.identified = data.identified !== false;
-    } else if (data && data.reason === "open_in_max") {
-      apiState.identified = false;
-      apiState.mineError = (data && data.error) || "Откройте из Макса — список и статусы берутся из бота.";
-    } else if (data && data.error) {
-      apiState.mineError = data.error;
-    }
+    await loadMineOnce();
   } catch (err) {
-    apiState.mineError = err && err.timeout
-      ? "Сервер не ответил вовремя. Список ниже — как был; нажмите «Обновить статусы»."
-      : "Не удалось загрузить список. Нажмите «Обновить статусы».";
+    try {
+      await discoverApi();
+      await loadMineOnce();
+    } catch (err2) {
+      apiState.mineError = mineFailText(null, null, err2 || err);
+    }
   }
   renderMine();
 }
