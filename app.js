@@ -77,7 +77,6 @@ const SUBSCRIBE_MSG =
   "Чтобы продолжить, нажмите Старт у бота и подпишитесь на канал, куда отправляете вакансию";
 const PIN_PAY_HINT = "Перейдите в бота, чтобы оплатить закреп";
 const PIN_HINT_PAID = "Закреп платный. Сумма — как в боте, для этого города.";
-const PIN_HINT_FREE = "Закреп в этом городе тоже бесплатный.";
 const PIN_HINT_POST = "Публикация платная. Сумма — как в боте, для этого города.";
 const BOT_PAY_NEED = "Вам необходимо перейти в бота, чтобы оплатить. Счёт придёт сообщением в чат.";
 const BUSY_MIN_MS = 800;
@@ -222,13 +221,19 @@ function waitBusyMin(started) {
   return new Promise((resolve) => setTimeout(resolve, left));
 }
 
+function readApiAmount(raw) {
+  if (raw == null || raw === "") return null;
+  if (typeof raw === "boolean") return null;
+  const n = Number(String(raw).replace(/\s/g, "").replace(",", "."));
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.round(n));
+}
+
 function pinChipPrice(id) {
   const pin = Math.max(0, Number(apiState.pinPrice) || 0);
   const post = Math.max(0, Number(apiState.pricePost) || 0);
   if (id === "pin") {
-    if (pinPostIsPaid()) return post + pin;
-    if (pinAddonIsPaid()) return pin;
-    return 0;
+    return (pinPostIsPaid() ? post : 0) + pin;
   }
   if (pinPostIsPaid()) return post;
   return 0;
@@ -248,8 +253,13 @@ function showBotPaySheet() {
   if (sheet) sheet.hidden = false;
 }
 
+function pinChipIsPaid(id) {
+  if (id === "pin") return pinAddonIsPaid();
+  return pinChipPrice(id) > 0;
+}
+
 function submitGoesToBot() {
-  return pinChipPrice(apiState.pinChoice) > 0;
+  return pinChipIsPaid(apiState.pinChoice);
 }
 
 function openMaxOrWeb(url) {
@@ -355,9 +365,12 @@ function formatRub(n) {
 function applyPricesFromApi(data) {
   if (!data || typeof data !== "object") return;
   if (data.mode) apiState.mode = data.mode;
-  if (typeof data.leftover === "number") apiState.leftover = data.leftover;
-  if (typeof data.pin_price === "number") apiState.pinPrice = data.pin_price;
-  if (typeof data.price_post === "number") apiState.pricePost = data.price_post;
+  const leftover = readApiAmount(data.leftover);
+  if (leftover != null) apiState.leftover = leftover;
+  const pin = readApiAmount(data.pin_price);
+  if (pin != null) apiState.pinPrice = pin;
+  const post = readApiAmount(data.price_post);
+  if (post != null) apiState.pricePost = post;
   if (data.cta_no_pin) apiState.ctaNoPin = data.cta_no_pin;
   if (data.cta_pin) apiState.ctaPin = data.cta_pin;
 }
@@ -903,7 +916,7 @@ function pinPostIsPaid() {
 }
 
 function pinAddonIsPaid() {
-  return apiState.mode === "pin_paid" || apiState.mode === "paid";
+  return true;
 }
 
 function bindPinChoices() {
@@ -917,7 +930,7 @@ function bindPinChoices() {
     if (id !== "pin" && id !== "nopin") return;
     apiState.pinChoice = id;
     renderPinStep();
-    if (pinChipPrice(id) > 0) showBotPaySheet();
+    if (pinChipIsPaid(id)) showBotPaySheet();
     else hideBotPaySheet();
   };
   chipsEl.addEventListener("pointerdown", (ev) => {
@@ -937,13 +950,17 @@ function renderPinStep() {
       btn.setAttribute("aria-pressed", on ? "true" : "false");
       const badge = btn.querySelector(".chip-badge");
       const amount = pinChipPrice(id);
-      const paid = amount > 0;
+      const paid = pinChipIsPaid(id);
       if (badge) {
-        badge.textContent = paid ? `платно · ${formatRub(amount)}` : "бесплатно";
+        badge.textContent = paid
+          ? amount > 0
+            ? `платно · ${formatRub(amount)}`
+            : "платно"
+          : "бесплатно";
         badge.classList.toggle("chip-badge-pay", paid);
         badge.classList.toggle("chip-badge-free", !paid);
       }
-      btn.classList.toggle("pin-opt-pay", id === "pin" && paid);
+      btn.classList.toggle("pin-opt-pay", id === "pin");
     });
   }
   const hint = $("pin-hint");
@@ -951,11 +968,14 @@ function renderPinStep() {
     const pin = Number(apiState.pinPrice) || 0;
     const post = Number(apiState.pricePost) || 0;
     if (pinPostIsPaid()) {
-      hint.textContent = `Публикация ${formatRub(post)}. Закреп ${formatRub(pin)}. ${BOT_PAY_NEED}`;
+      hint.textContent =
+        post > 0
+          ? `Публикация ${formatRub(post)}. Закреп ${formatRub(pin)}. ${BOT_PAY_NEED}`
+          : PIN_HINT_POST;
     } else if (pin > 0) {
       hint.textContent = `Закреп ${formatRub(pin)}. ${BOT_PAY_NEED}`;
     } else {
-      hint.textContent = PIN_HINT_FREE;
+      hint.textContent = PIN_HINT_PAID;
     }
     hint.hidden = false;
   }
@@ -1064,7 +1084,7 @@ function wrapSelection(before, after = before) {
   renderPreview();
 }
 
-function openPinStep() {
+async function openPinStep() {
   const d = readForm();
   const miss = missingFields(d);
   const onPreview = $("tab-preview").classList.contains("is-active");
@@ -1083,9 +1103,9 @@ function openPinStep() {
     return;
   }
   showError("", "pin-error");
-  renderPinStep();
   $("pin-step").hidden = false;
-  loadModeFromApi();
+  renderPinStep();
+  await loadModeFromApi();
 }
 
 function rememberMineFromServer(row) {
