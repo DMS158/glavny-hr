@@ -361,7 +361,7 @@ async function apiFetch(path, opts) {
   }
   Object.assign(headers, (opts && opts.headers) || {});
   const url = apiUrlWithAuth(path, initData, isLoca);
-  const timeoutMs = isGet ? 25000 : 8000;
+  const timeoutMs = isGet ? 25000 : 30000;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const fetchOpts = Object.assign({}, opts, { headers, cache: "no-store", signal: ctrl.signal });
