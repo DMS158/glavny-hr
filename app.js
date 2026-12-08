@@ -934,16 +934,42 @@ function showSubscribe(data) {
   const sheet = $("subscribe-step");
   const msg = $("subscribe-msg");
   const link = $("subscribe-open");
+  const bot = $("subscribe-bot");
+  const titleEl = $("subscribe-title");
+  const retry = $("subscribe-retry");
+  const needSub = !!(data && data.need_subscribe);
+  const needStart = !!(data && data.need_start);
+  // Уже подписан — только Старт. Уже нажал Старт — только канал.
+  // Оба нет — сначала канал; кнопку бота сервер пришлёт следующим ответом.
+  const showChannel = needSub || (!needSub && !needStart);
+  const showBot = needStart && !needSub;
   if (msg) msg.textContent = (data && data.message) || SUBSCRIBE_MSG;
   const url = (data && (data.channel_url || data.channelUrl)) || channelById(state.channel).link || "";
   const title = (data && (data.channel_title || data.channelTitle)) || channelById(state.channel).channel || "";
   if (link) {
+    link.hidden = !showChannel;
     link.href = url || "#";
     link.textContent = title ? `Открыть «${title}»` : "Открыть канал";
     link.onclick = (e) => {
       e.preventDefault();
-      openMaxOrWeb(url);
+      if (showChannel) openMaxOrWeb(url);
     };
+  }
+  if (bot) {
+    const botUrl = botChatUrl();
+    bot.hidden = !showBot;
+    if (botUrl) bot.href = botUrl;
+    bot.textContent = "Открыть бота";
+    bot.onclick = (e) => {
+      e.preventDefault();
+      if (showBot) openMaxOrWeb(botUrl);
+    };
+  }
+  if (titleEl) titleEl.textContent = showBot ? "Старт у бота" : "Два условия";
+  if (retry) {
+    retry.textContent = showBot
+      ? "Я нажал Старт — отправить снова"
+      : "Я подписался — отправить снова";
   }
   hideBusy();
   $("pin-step").hidden = true;
