@@ -290,17 +290,6 @@ function preferLocaUrls(urls) {
   });
 }
 
-function requestMineInChat() {
-  const wa = window.WebApp;
-  try {
-    if (wa && typeof wa.sendData === "function") wa.sendData("hrlist");
-  } catch {
-    /* Max WebView without sendData */
-  }
-  const url = botChatUrl();
-  if (url) openMaxOrWeb(url + "?startapp=hrlist");
-}
-
 async function discoverApi() {
   const stamp = Date.now() + "-" + Math.random().toString(36).slice(2, 8);
   const sources = [
@@ -853,7 +842,6 @@ function renderMine() {
         <li><span class="st">удалено</span> / <span class="st">заблокировано</span> — строка остаётся, править нельзя</li>
       </ul>
       <button class="cta mine-ask" type="button" id="mine-ask">Обновить статусы</button>
-      <button class="cta mine-ask" type="button" id="mine-chat">Показать список в чате с ботом</button>
     </div>`;
   const errHtml = apiState.mineError
     ? `<div class="mine-empty">${escapeHtml(apiState.mineError)}</div>`
@@ -900,8 +888,6 @@ function renderMine() {
 function bindMineAsk() {
   const btn = $("mine-ask");
   if (btn) btn.addEventListener("click", () => refreshMine());
-  const chat = $("mine-chat");
-  if (chat) chat.addEventListener("click", () => requestMineInChat());
 }
 
 function bindMineCards() {
@@ -1360,7 +1346,7 @@ async function refreshMine() {
   }
   if (!apiState.apiReady && !apiState.apiBase) {
     apiState.mineError =
-      "Нет связи с ботом через интернет. Нажмите «Показать список в чате с ботом».";
+      "Нет связи с ботом через интернет. Нажмите «Обновить статусы».";
     renderMine();
     return;
   }
@@ -1371,9 +1357,7 @@ async function refreshMine() {
       await discoverApi();
       await loadMineOnce();
     } catch (err2) {
-      apiState.mineError =
-        mineFailText(null, null, err2 || err) +
-        " Или нажмите «Показать список в чате с ботом».";
+      apiState.mineError = mineFailText(null, null, err2 || err);
     }
   }
   renderMine();
