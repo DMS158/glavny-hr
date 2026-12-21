@@ -359,6 +359,10 @@ async function apiFetch(path, opts) {
   if (isLoca) {
     headers["Bypass-Tunnel-Reminder"] = "1";
   }
+  if (apiState.apiBase &&
+      /(?:\.pinggy-free\.link|\.free\.pinggy\.net|\.pinggy\.io|\.pinggy\.link)$/i.test(new URL(apiState.apiBase).hostname)) {
+    headers["X-Pinggy-No-Screen"] = "1";
+  }
   Object.assign(headers, (opts && opts.headers) || {});
   const url = apiUrlWithAuth(path, initData, isLoca);
   const timeoutMs = isGet ? 25000 : 30000;
