@@ -98,6 +98,8 @@ const apiState = {
   apiBase: "",
   apiCandidates: [],
   apiReady: false,
+  apiDiscoveredAt: 0,
+  apiDiscoverPromise: null,
   submitInFlight: false,
   pinPrice: 0,
   pricePost: 0,
@@ -278,58 +280,82 @@ function openMaxOrWeb(url) {
   }
 }
 
-function preferLocaUrls(urls) {
-  return urls.slice().sort(function (a, b) {
-    const rank = function (u) {
-      if (/pinggy|lhr\.life|localhost\.run/i.test(u)) return 0;
-      if (/trycloudflare/i.test(u)) return 1;
-      if (/loca\.lt/i.test(u)) return 2;
-      return 1;
-    };
-    return rank(a) - rank(b);
-  });
+function providerHeaders(base) {
+  const headers = {};
+  if (/\.loca\.lt$/i.test(new URL(base || window.location.origin).hostname)) {
+    headers["Bypass-Tunnel-Reminder"] = "1";
+  }
+  if (/(?:\.pinggy-free\.link|\.free\.pinggy\.net|\.pinggy\.io|\.pinggy\.link)$/i.test(new URL(base || window.location.origin).hostname)) {
+    headers["X-Pinggy-No-Screen"] = "1";
+  }
+  return headers;
 }
 
-async function discoverApi() {
-  const stamp = Date.now() + "-" + Math.random().toString(36).slice(2, 8);
-  const sources = [
-    "https://raw.githubusercontent.com/DMS158/glavny-hr/main/api.json?v=" + stamp,
-    "https://dms158.github.io/glavny-hr/api.json?v=" + stamp,
-    "api.json?v=" + stamp,
-  ];
-  const found = [];
-  for (let i = 0; i < sources.length; i += 1) {
-    try {
-      const r = await fetch(sources[i], { cache: "no-store" });
-      if (!r.ok) continue;
-      const j = await r.json();
-      const base = String((j && (j.api || j.url)) || "").replace(/\/$/, "");
-      if (/^https:\/\//i.test(base) && found.indexOf(base) === -1) {
-        found.push(base);
-      }
-    } catch {
-      /* Pages CDN or raw.githubusercontent.com */
-    }
+async function boundedJson(url, options, timeoutMs) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, Object.assign({}, options, {
+      cache: "no-store", signal: ctrl.signal,
+    }));
+    let data = null;
+    try { data = await res.json(); } catch { /* gateway error may be HTML */ }
+    return { res, data };
+  } finally {
+    clearTimeout(timer);
   }
-  apiState.apiCandidates = preferLocaUrls(found);
-  if (apiState.apiCandidates.length) {
-    apiState.apiBase = apiState.apiCandidates[0];
-    apiState.apiReady = true;
+}
+
+async function apiHealth(base) {
+  try {
+    const { res, data } = await boundedJson((base || "") + "/api/health", {
+      headers: providerHeaders(base),
+    }, 4000);
+    return res.ok && data && data.ok === true && data.miniapp === true && data.ready !== false;
+  } catch {
+    return false;
+  }
+}
+
+async function discoverApi(force = false) {
+  if (!force && apiState.apiReady && Date.now() - apiState.apiDiscoveredAt < 15000) {
     return apiState.apiBase;
   }
-  try {
-    const r = await fetch("/api/health", { cache: "no-store" });
-    if (r.ok) {
-      apiState.apiBase = "";
-      apiState.apiCandidates = [];
-      apiState.apiReady = true;
-      return "";
+  if (apiState.apiDiscoverPromise) return apiState.apiDiscoverPromise;
+  const work = (async function () {
+    const stamp = Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+    // Raw main is preferred over a potentially delayed GitHub Pages CDN.
+    const sources = [
+      "https://raw.githubusercontent.com/DMS158/glavny-hr/main/api.json?v=" + stamp,
+      "https://dms158.github.io/glavny-hr/api.json?v=" + stamp,
+      "api.json?v=" + stamp,
+    ];
+    const found = await Promise.all(sources.map(async function (url) {
+      try {
+        const { res, data } = await boundedJson(url, {}, 3500);
+        const value = String((data && (data.api || data.url)) || "").replace(/\/$/, "");
+        if (!res.ok || !/^https:\/\//i.test(value)) return null;
+        const parsed = new URL(value);
+        return parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== "/" ? null : value;
+      } catch { return null; }
+    }));
+    const candidates = Array.from(new Set(found.filter(Boolean)));
+    // Include a previously known live endpoint if discovery sources are briefly unavailable.
+    if (apiState.apiBase && !candidates.includes(apiState.apiBase)) {
+      candidates.push(apiState.apiBase);
     }
-  } catch {
-    /* local API only when HTML is served from the bot */
-  }
-  apiState.apiReady = false;
-  return "";
+    // Same-origin local server, if the HTML is served directly from MAXHR.
+    candidates.push("");
+    const checks = await Promise.all(candidates.map(apiHealth));
+    apiState.apiCandidates = candidates.filter((_, i) => checks[i]);
+    apiState.apiReady = apiState.apiCandidates.length > 0;
+    apiState.apiBase = apiState.apiReady ? apiState.apiCandidates[0] : "";
+    apiState.apiDiscoveredAt = Date.now();
+    return apiState.apiBase;
+  })();
+  apiState.apiDiscoverPromise = work;
+  try { return await work; }
+  finally { apiState.apiDiscoverPromise = null; }
 }
 
 function apiUrlWithAuth(path, initData, isLoca) {
@@ -344,63 +370,47 @@ function apiUrlWithAuth(path, initData, isLoca) {
 async function apiFetch(path, opts) {
   const initData = maxInitData();
   const method = String((opts && opts.method) || "GET").toUpperCase();
-  const isGet =
-    method === "GET" ||
-    path.indexOf("/api/mine") === 0 ||
-    path.indexOf("/api/bootstrap") === 0 ||
-    path.indexOf("/api/mode") === 0;
-  const isLoca = /loca\.lt/i.test(apiState.apiBase || "");
-  // loca.lt interstitial (511) unless Bypass-Tunnel-Reminder. Query param is ignored.
-  // Custom header triggers CORS OPTIONS — our API answers 204; interstitial now CORS-opens OPTIONS.
-  const headers = {};
-  if (!isGet) {
-    headers["Content-Type"] = "text/plain;charset=UTF-8";
+  const isGet = method === "GET";
+  if (!apiState.apiReady || Date.now() - apiState.apiDiscoveredAt > 15000) {
+    await discoverApi();
   }
-  if (isLoca) {
-    headers["Bypass-Tunnel-Reminder"] = "1";
-  }
-  if (apiState.apiBase &&
-      /(?:\.pinggy-free\.link|\.free\.pinggy\.net|\.pinggy\.io|\.pinggy\.link)$/i.test(new URL(apiState.apiBase).hostname)) {
-    headers["X-Pinggy-No-Screen"] = "1";
-  }
-  Object.assign(headers, (opts && opts.headers) || {});
-  const url = apiUrlWithAuth(path, initData, isLoca);
+  if (!apiState.apiReady) throw new Error("network");
   const timeoutMs = isGet ? 25000 : 30000;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  const fetchOpts = Object.assign({}, opts, { headers, cache: "no-store", signal: ctrl.signal });
-  if (!isGet && fetchOpts.body && typeof fetchOpts.body !== "string") {
-    fetchOpts.body = JSON.stringify(fetchOpts.body);
-  }
-  try {
-    const res = await fetch(url, fetchOpts);
-    if (res.status === 511 && isLoca) {
-      const retry = await fetch(url, fetchOpts);
-      let data = {};
-      try {
-        data = await retry.json();
-      } catch {
-        data = {};
-      }
-      return { res: retry, data };
+  for (let attempt = 0; attempt < (isGet ? 2 : 1); attempt += 1) {
+    const isLoca = /loca\.lt/i.test(apiState.apiBase || "");
+    const headers = providerHeaders(apiState.apiBase);
+    if (!isGet) headers["Content-Type"] = "text/plain;charset=UTF-8";
+    Object.assign(headers, (opts && opts.headers) || {});
+    const url = apiUrlWithAuth(path, initData, isLoca);
+    const fetchOpts = Object.assign({}, opts, { headers });
+    if (!isGet && fetchOpts.body && typeof fetchOpts.body !== "string") {
+      fetchOpts.body = JSON.stringify(fetchOpts.body);
     }
-    let data = {};
     try {
-      data = await res.json();
-    } catch {
-      data = {};
+      const result = await boundedJson(url, fetchOpts, timeoutMs);
+      // A JSON response from the app is authoritative, even if it is a business error.
+      if (result.data && typeof result.data.ok === "boolean") return result;
+      // Do not mistake a provider's gateway HTML page for a bot response.
+      if (!result.res.ok || !result.data) throw new Error("gateway");
+      return result;
+    } catch (err) {
+      apiState.apiReady = false;
+      apiState.apiDiscoveredAt = 0;
+      // GETs are safe after a tunnel change; never automatically repeat a POST whose
+      // response was lost because the first request may already have reached the bot.
+      if (isGet && attempt === 0) {
+        await discoverApi(true);
+        if (apiState.apiReady) continue;
+      }
+      const aborted = err && (err.name === "AbortError" || err.code === 20);
+      const error = new Error(aborted ? "timeout" : "network");
+      error.cause = err;
+      error.timeout = aborted;
+      error.timeoutMs = timeoutMs;
+      throw error;
     }
-    return { res, data };
-  } catch (err) {
-    const aborted = err && (err.name === "AbortError" || err.code === 20);
-    const error = new Error(aborted ? "timeout" : "network");
-    error.cause = err;
-    error.timeout = aborted;
-    error.timeoutMs = timeoutMs;
-    throw error;
-  } finally {
-    clearTimeout(timer);
   }
+  throw new Error("network");
 }
 
 function parseStartMeta(start) {
@@ -1250,10 +1260,10 @@ async function submitVacancy() {
   const btn = $("cta-pin-send");
   if (btn) btn.disabled = true;
   try {
+    // A form can stay open longer than the temporary tunnel lifespan.
+    // Always check the current public endpoint before sending a mutation.
+    await discoverApi(true);
     if (!apiState.apiReady) {
-      await discoverApi();
-    }
-    if (!apiState.apiReady && !apiState.apiBase) {
       showError("Сервер бота недоступен. Подождите минуту и нажмите отправку ещё раз.", "pin-error");
       return;
     }
@@ -1300,8 +1310,8 @@ async function submitVacancy() {
   } catch (err) {
     restorePinStep();
     const msg = err && err.timeout
-      ? "Сервер не ответил вовремя. Откройте «Мои» или отправьте ещё раз."
-      : "Нет связи с ботом. Проверьте интернет и нажмите отправку ещё раз.";
+      ? "Сервер не ответил вовремя. Проверьте «Мои», прежде чем отправлять повторно."
+      : "Связь с ботом прервалась. Проверьте «Мои» и, если вакансии нет, попробуйте ещё раз.";
     showError(msg, "pin-error");
   } finally {
     apiState.submitInFlight = false;
@@ -1383,12 +1393,7 @@ async function refreshMine() {
   try {
     await loadMineOnce();
   } catch (err) {
-    try {
-      await discoverApi();
-      await loadMineOnce();
-    } catch (err2) {
-      apiState.mineError = mineFailText(null, null, err2 || err);
-    }
+    apiState.mineError = mineFailText(null, null, err);
   }
   renderMine();
 }
